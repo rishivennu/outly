@@ -290,7 +290,7 @@ describe("R1554 the page keeps its promises", () => {
     expect(composer).toContain('aria-label="Pick from your Media Library"');
     // R1574: the account picker moved to the control bar under the header; the composer keeps the pick and a summary.
     expect(view).toContain("<AgentControlBar");
-    expect(src(`${DIR}/AgentControlBar.tsx`)).toContain("<AccountPicker accounts={accounts} picked={picked} onChange={pick}");
+    expect(src(`${DIR}/AgentControlBar.tsx`)).toContain("<ProfilesBar wide menu logos accounts={profiles} pick={picked}");
     expect(composer).toContain("const setPicked = onPicked;");
     expect(composer).toContain("accounts.some((a) => a.accountId === x)");
   });

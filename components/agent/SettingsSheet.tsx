@@ -277,6 +277,8 @@ function AutomationTab({ draft, setDraft, off, autopilot }: Form) {
   );
 }
 
+const GRANT_WORD: Record<NonNullable<AgentPermissions["grants"]>[string][number], string> = { read: "See posts", edit_captions: "Edit captions", schedule: "Change posting times", publish: "Publish", delete: "Delete posts", reply: "Reply" };
+
 function PermissionsTab({ draft, setDraft, accounts, off, platOnly, onPlatOnly }: Form & { platOnly: boolean; onPlatOnly: (v: boolean) => void }) {
   const perm = draft.permissions;
   const setPerm = permSetter(setDraft);
@@ -284,6 +286,7 @@ function PermissionsTab({ draft, setDraft, accounts, off, platOnly, onPlatOnly }
   const known = new Set(accounts.map((a) => a.accountId));
   const ticked = allowed.ids.filter((id) => known.has(id));
   const platforms = PLATFORMS.filter((p) => accounts.some((a) => a.platform === p) || perm.platforms.includes(p));
+  const granted = accounts.flatMap((a) => (perm.grants?.[a.accountId]?.length ? [{ a, ops: perm.grants[a.accountId]! }] : []));
   return (
     <div className="grid grid-cols-1 gap-6 pb-2">
       <fieldset>
@@ -342,6 +345,24 @@ function PermissionsTab({ draft, setDraft, accounts, off, platOnly, onPlatOnly }
               ))}
             </div>
           )}
+        </fieldset>
+      )}
+
+      {granted.length > 0 && (
+        <fieldset>
+          <legend className="text-[13px] font-semibold">Allowed for one kind of task</legend>
+          <ul className="mt-2 grid grid-cols-1 gap-1">
+            {granted.map(({ a, ops }) => (
+              <li key={a.accountId} className="flex min-h-11 min-w-0 items-center gap-3 px-2 py-1 text-sm">
+                <Avatar a={a} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{accountName(a)}</span>
+                  <span className="block text-[12px] text-muted-foreground">{ops.map((o) => GRANT_WORD[o]).join(", ")}</span>
+                </span>
+                <button type="button" className={cn(SMALL_BTN, "shrink-0")} disabled={off} aria-label={`Remove access for ${accountName(a)}`} onClick={() => setPerm({ grants: Object.fromEntries(Object.entries(perm.grants ?? {}).filter(([id]) => id !== a.accountId)) })}>Remove</button>
+              </li>
+            ))}
+          </ul>
         </fieldset>
       )}
 

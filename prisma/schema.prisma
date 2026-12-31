@@ -224,6 +224,7 @@ model SocialAccount {
   dmThreads DmThread[]
   snapshots AccountSnapshot[] // 1140: daily follower / post / view history
   syncState AccountSyncState? // 1140: when the background metric sync last ran for this account
+  live      LiveReading? // R1629: the platform's last answer about this account (Outlly Live)
   commentRules CommentRule[] // R1455 keyword auto-replies
   externalPosts ExternalPost[] // R1495: Content Vault imports
   librarySync   LibrarySync? // R1495: the Content Vault import state
@@ -514,6 +515,7 @@ model PostTarget {
   parts         PostTargetPart[] // R1446: the thread's replies as they went out
   externalCopies ExternalPost[] // R1495: the Content Vault import of this very post
   attemptLog    PostTargetAttempt[] // R1619: every retry, failure, restart and success of this destination
+  live          LiveReading? // R1629: the platform's last answer about this destination (Outlly Live)
 
   // R1492: one row per account, so a post can go to several accounts on the same platform (3 Instagram accounts =
   // 3 rows). Rows not tied to an account yet (NULL) never collide; savePost keeps at most one per platform.
@@ -1530,6 +1532,23 @@ model Milestone {
   @@index([userId, detectedAt])
   @@index([targetId, metric])
   @@index([accountId, metric])
+}
+
+/// R1629 Outlly Live: the last verified answer of a platform about one post destination (targetId) or one account
+/// (accountId), exactly one of the two. TargetMetric keeps increases only, so it can say neither that the platform left a
+/// number out (that is not 0) nor that a count went down. lib/live-counts/core.ts owns the JSON in both text columns.
+model LiveReading {
+  id        String   @id @default(cuid())
+  targetId  String?  @unique
+  accountId String?  @unique
+  numbers   String // JSON { views: { v, at, low? } , ... }: a missing key = the platform never gave it
+  trail     String? // JSON [[unix minute, views], ...]: when it was read lately, the reads that found nothing new included
+  readAt    DateTime // the last read that answered
+  changedAt DateTime // the last read that changed a number
+  updatedAt DateTime @updatedAt
+
+  target  PostTarget?    @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  account SocialAccount? @relation(fields: [accountId], references: [id], onDelete: Cascade)
 }
 
 /// A direct-message conversation on a connected Instagram professional account or Facebook Page (1031).

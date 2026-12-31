@@ -16,7 +16,7 @@ import { editedHere } from "../agent/captions/caption-state-core";
 import { editedTexts } from "../agent/services/scheduled";
 import { parseMeta, serializeMeta, startMeta } from "../../components/create/story-meta";
 import { generateVersions, knownLanguage, mergeVersions, readPrefs, type VersionsResult } from "./multilingual";
-import { detectLanguage, emptyMulti, freshMerged, mainLanguage, needsPick, planVersions, takeVersion, type CaptionPlan, type Detection, type Merged, type MultiMeta, type Version } from "./multilingual-core";
+import { detectLanguage, emptyMulti, freshMerged, mainLanguage, planMain, planNeedsPick, planVersions, takeVersion, type CaptionPlan, type Detection, type Merged, type MultiMeta, type Version } from "./multilingual-core";
 import { copiesFor, creatorWords, mergeRoomFor, storedVersions, type PlaceCopy } from "./post-captions-core";
 import { isLatinKey, langKey } from "./languages";
 
@@ -253,9 +253,9 @@ export async function postCaptions(user: SessionUser, ownerId: string, input: Po
   if (!src) return { status: "no_source" };
   const pick = input.pick ?? ml.pick;
   const det = ml.det ?? (await videoLanguage(ownerId, post.mediaId, src.said ?? post.story));
-  if (needsPick(det, pick)) return { status: "needs_language", det };
-  const main = mainLanguage(det, pick);
   const plan: CaptionPlan = input.plan ?? (ml.mode ? { mode: ml.mode, ...(ml.custom ? { custom: ml.custom } : {}) } : (await readPrefs(ownerId)).plan);
+  if (planNeedsPick(plan, det, pick)) return { status: "needs_language", det };
+  const main = planMain(plan, det, pick);
   const languages = planVersions(plan, main);
   const platforms = PLATFORMS.filter((p) => post.targets.some((t) => t.platform === p));
 

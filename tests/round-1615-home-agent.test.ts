@@ -42,17 +42,14 @@ describe("R1615 agent on a phone", () => {
     expect(view).toContain("const bottomRoom = bar !== null ? window.innerHeight - bar + 4 : main ? parseFloat(getComputedStyle(main).paddingBottom) || 0 : 0;");
     expect(view).toContain("if (main) ro.observe(main);");
   });
-  test("platform and account pills are pictures alone on a phone; names stay in their labels", () => {
+  test("picture pills are pictures alone on a phone; names stay in their labels", () => {
     expect(bar).toContain('const ICON_ONLY = "max-sm:min-w-11 max-sm:justify-center max-sm:px-1";');
-    expect(bar).toContain('<span aria-hidden className="max-w-[10rem] truncate max-sm:hidden">{platformText(shownPlatforms)}</span>');
-    expect(bar).toContain("aria-label={`Platforms: ${platformText(shownPlatforms)}`}");
     expect(picker).toContain('<span aria-hidden className="min-w-0 truncate max-sm:hidden">{label.text}</span>');
     expect(picker).toContain('<Avatar a={chosen[0]!} size="h-6 w-6 max-sm:h-8 max-sm:w-8" />');
     expect(picker).toContain("aria-label={`Accounts for this chat: ${label.long}`}");
   });
   test("the whole bar fits one phone row: tighter logo stacks, no mode chevron, All set as its shield", () => {
     const review = read("components/agent/ReviewAccounts.tsx");
-    expect(bar.split("-space-x-1 max-sm:-space-x-3").length - 1).toBe(1);
     expect(picker).toContain("-space-x-1 max-sm:-space-x-3");
     expect(bar).toContain('<ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground max-sm:hidden" aria-hidden />\n        </button>\n      </Popover.Trigger>\n      <Popover.Portal>\n        <Popover.Content side="bottom" align="start" sideOffset={8} collisionPadding={12} aria-label="Automation mode"');
     expect(review).toContain('{n > 0 && <span className="sm:hidden">{n} to fix</span>}');

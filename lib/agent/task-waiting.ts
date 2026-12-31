@@ -17,7 +17,7 @@ import { db } from "../db";
 type Waiting = { id: string; conversationId: string | null; actorId: string | null; status: string; operationId: string | null };
 
 const CANCELLED = { status: "cancelled", question: null, replies: null } as const;
-const WAITING = ["awaiting_clarification", "awaiting_approval", "needs_permission", "needs_attention"];
+const WAITING = ["planning", "awaiting_clarification", "awaiting_approval", "needs_permission", "needs_attention"];
 
 /**
  * `open` is the newest open task the asker can reach in the chat (it can be someone else's, and it can be running).
@@ -36,6 +36,6 @@ export async function makeRoom(ownerId: string, open: Waiting | null, reads: boo
   const all = [...(own ? [{ id: open.id, operationId: open.operationId }] : []), ...behind];
   if (!all.length) return;
   const operations = all.map((t) => t.operationId).filter((id): id is string => !!id);
-  if (operations.length) await db.agentOperation.updateMany({ where: { id: { in: operations }, ownerId, status: "preview" }, data: { status: "superseded", idemKey: null } });
+  if (operations.length) await db.agentOperation.updateMany({ where: { id: { in: operations }, ownerId, status: { in: ["preview", "preparing"] } }, data: { status: "superseded", idemKey: null } });
   await db.agentTask.updateMany({ where: { id: { in: all.map((t) => t.id) }, ownerId, actorId: asker, status: { in: WAITING } }, data: { ...CANCELLED, finishedAt: new Date() } });
 }

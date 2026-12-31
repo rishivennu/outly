@@ -1,5 +1,5 @@
 /** R1565: what the task card needs to decide, with no React in it (the tests read these directly). */
-import type { ChangeLine, OperationCounts, OperationView, RestrictedAccount, ScheduleSummary, ScheduleVerify, TaskView } from "@/lib/agent/views";
+import type { AccessAccount, AccessNeed, AccountCapsView, ChangeLine, OperationCounts, OperationView, RestrictedAccount, ScheduleSummary, ScheduleVerify, TaskView } from "@/lib/agent/views";
 import { OUTCOME_LABEL, isOutcomeCode } from "@/lib/agent/outcome-core";
 import { EMPTY_TEXT, platformName } from "@/lib/agent/outcome/empty-core";
 import { actionState, makeIssue, type ActionView, type Issue } from "@/lib/client/validation-core";
@@ -13,6 +13,10 @@ export const TASK_MAX_MISSES = 5;
 const LIVE = new Set(["queued", "executing", "verifying"]);
 const FINAL = new Set(["completed", "partial", "failed", "cancelled", "unsupported"]);
 export const isTaskLive = (status: string): boolean => LIVE.has(status);
+/** R1628: a caption rewrite whose words are still being written, before there is anything to approve. */
+export const isWriting = (t: Pick<TaskView, "status" | "operation">): boolean => t.status === "planning" && !!t.operation;
+/** The card reads the server again while this is true. */
+export const isTaskMoving = (t: Pick<TaskView, "status" | "operation">): boolean => isTaskLive(t.status) || isWriting(t);
 export const isTaskFinal = (status: string): boolean => FINAL.has(status);
 
 const TONE: Record<string, Tone> = {
@@ -41,6 +45,7 @@ export const taskTone = (status: string): Tone => TONE[status] ?? "idle";
 const OUTCOME_TONE: Record<string, Tone> = { pending: "warn", completed: "ok", partial: "warn", blocked: "warn", needs_input: "warn", no_changes: "ok", not_changed: "warn", failed: "bad", cancelled: "idle" };
 /** The header of a finished card says how it ended (Blocked, No changes required...), from the server's own outcome. */
 export function headerStatus(t: Pick<TaskView, "status" | "statusLabel">, op: Pick<OperationView, "status" | "outcome" | "outcomeLabel"> | null, kind: CardKind | null): { tone: Tone; label: string } {
+  if (kind === "writing") return { tone: "busy", label: "Writing captions" };
   if (kind === "result" && op?.outcome && op.outcomeLabel) return { tone: OUTCOME_TONE[op.outcome] ?? "idle", label: op.outcomeLabel };
   return { tone: taskTone(t.status), label: t.statusLabel };
 }
@@ -156,7 +161,7 @@ export function mergeTask(tasks: TaskView[] | undefined, next: TaskView): TaskVi
  * R1569: `confirm` is a change with no stored operation waiting for a yes (an Editor change, an auto-reply switched
  * off); `outcome` is what happened after that yes was given on the card.
  */
-export type CardKind = "ask" | "preview" | "confirm" | "progress" | "paused" | "result" | "outcome" | "list" | "note" | "scheduled" | "captions" | "accounts";
+export type CardKind = "ask" | "access" | "writing" | "preview" | "confirm" | "progress" | "paused" | "result" | "outcome" | "list" | "note" | "scheduled" | "captions" | "accounts";
 
 /** R1595: the v2 payload, read loosely so a task stored before it existed (no `cards`) still draws its old card. */
 export const cardsOf = (t: { cards?: TaskCards | null }): TaskCards | null => t.cards ?? null;
@@ -165,8 +170,10 @@ export const resolutionNeedsCard = (r: Resolution | null | undefined): boolean =
   !!r && (r.status !== "resolved" || [...r.accounts, ...(r.restricted ?? [])].some((a) => a.state !== "ready") || r.accounts.some((a) => !!a.matchedFrom));
 
 /** What the card shows. null = the agent's words above already say everything, so no card. */
-export function cardKind(t: Pick<TaskView, "status" | "operation" | "list" | "replies" | "error"> & Partial<Pick<TaskView, "outcome">> & { cards?: TaskCards | null }): CardKind | null {
+export function cardKind(t: Pick<TaskView, "status" | "operation" | "list" | "replies" | "error"> & Partial<Pick<TaskView, "outcome" | "access">> & { cards?: TaskCards | null }): CardKind | null {
   const v2 = cardsOf(t);
+  if (isWriting(t)) return "writing";
+  if (t.access && t.status === "needs_permission" && t.operation?.status !== "preview") return "access";
   if (t.status === "awaiting_clarification") return t.replies.length ? "ask" : resolutionNeedsCard(v2?.resolution) ? "accounts" : null;
   const op = t.operation;
   if (op) {
@@ -245,6 +252,7 @@ export function countRows(c: OperationCounts, phase: "preview" | "result"): Coun
   add("blocked", "Blocked", c.blocked ?? 0, "warn");
   add("needsInput", "Needs your decision", c.needsInput ?? 0, "warn");
   add("flagged", "Over a platform limit", c.flagged, "warn");
+  add("deselected", "Left out by you", c.deselected ?? 0, "idle");
   add("skipped", "Skipped", c.skipped, "idle");
   add("failed", "Failed", c.failed, "bad");
   if (phase === "result") add("pending", "Not done", c.pending, "warn");
@@ -253,6 +261,8 @@ export function countRows(c: OperationCounts, phase: "preview" | "result"): Coun
 
 const CHANGE: Record<string, { label: string; tone: Tone }> = {
   pending: { label: "Waiting", tone: "idle" },
+  writing: { label: "Writing", tone: "busy" },
+  deselected: { label: "Left out", tone: "idle" },
   applied: { label: "Updated", tone: "ok" },
   already: { label: "Already had it", tone: "idle" },
   flagged: { label: "Left alone", tone: "warn" },
@@ -319,6 +329,8 @@ const MISS: Record<string, MissKind> = {
   CONFIRM_NEEDED: "confirm",
   STALE_PREVIEW: "stale",
   APPROVAL_CHANGED: "stale",
+  CHANGED: "stale",
+  NOT_READY: "stale",
   APPROVAL_EXPIRED: "stale",
   NOT_PENDING: "stale",
   NOT_ACTIVE: "stale",
@@ -471,6 +483,73 @@ export type DiagnosticsCard = {
 };
 export type TaskCards = { scheduled?: ScheduledCard | null; captions?: CaptionCard | null; resolution?: Resolution | null; diagnostics?: DiagnosticsCard | null };
 
+/* ---------- R1628: account access, and the review of rewritten captions ---------- */
+
+const ACCESS_WORD: Record<AccessAccount["state"], string> = {
+  agent_denied: "Permission required",
+  expired: "Needs reconnecting",
+  not_connected: "Disconnected",
+  missing_permission: "Missing permission",
+  unsupported: "Not supported",
+  unavailable: "Not available",
+};
+export type AccessRow = { id: string; platform: string; name: string; state: string; allow: boolean; fix: { label: string; href: string } | null };
+
+/** The accounts of one request, and no others: which can be allowed here, and what fixes the rest. */
+export function accessRows(n: Pick<AccessNeed, "accounts">): AccessRow[] {
+  return n.accounts.map((a) => ({
+    id: a.id,
+    platform: a.platform,
+    name: handleText(a.handle, a.platform),
+    state: ACCESS_WORD[a.state],
+    allow: a.state === "agent_denied",
+    fix: a.state === "not_connected" ? { label: "Connect", href: "/accounts" } : a.state === "expired" || a.state === "missing_permission" ? { label: "Reconnect", href: reconnectHref(a.platform) } : null,
+  }));
+}
+export const canAllow = (n: Pick<AccessNeed, "accounts" | "flag">): boolean => !!n.flag || n.accounts.some((a) => a.state === "agent_denied");
+
+const FUTURE: Record<string, string> = { read: "post-viewing", edit_captions: "caption-editing", schedule: "scheduling", publish: "publishing", delete: "deleting", reply: "replying" };
+/** With the agent's own switch off, "future" turns that switch on, which reaches every account the agent manages: said here. */
+export const futureLabel = (n: Pick<AccessNeed, "op" | "flag">): string => `Allow future ${FUTURE[n.op] ?? "similar"} tasks${n.flag ? " on every account the agent manages" : ""}`;
+
+const orList = (xs: readonly string[]): string => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}`);
+export const untouchedLine = (xs: readonly string[]): string | null => (xs.length ? `No changes to ${orList(xs)}.` : null);
+
+/** True once an account the task waits for works again (reconnected in another tab, or on the way back from the platform). */
+export function accessFixed(n: Pick<AccessNeed, "accounts"> | null | undefined, accounts: readonly Pick<AccountCapsView, "accountId" | "status" | "caps">[]): boolean {
+  return (n?.accounts ?? []).some((a) => {
+    if (a.state !== "expired" && a.state !== "not_connected" && a.state !== "missing_permission") return false;
+    const now = accounts.find((x) => x.accountId === a.id);
+    return !!now && now.status === "connected" && !Object.values(now.caps).some((c) => c.state === "reconnect" || (a.state === "missing_permission" && c.state === "permission_required"));
+  });
+}
+
+/** How far the writing is, in posts, from the database's own counts. */
+export function writingOf(c: Pick<OperationCounts, "posts" | "writing">): { done: number; total: number; pct: number } | null {
+  if (c.posts < 1) return null;
+  const done = Math.max(0, c.posts - (c.writing ?? 0));
+  return { done, total: c.posts, pct: Math.round((done / c.posts) * 100) };
+}
+
+export const isEditableRow = (l: Pick<ChangeLine, "status">): boolean => l.status === "pending" || l.status === "flagged" || l.status === "deselected";
+export const isRewrite = (op: Pick<OperationView, "kind"> | null | undefined): boolean => op?.kind === "rewrite_captions";
+/** What a refusal belongs to: a preview whose words can be edited moves on with every edit, not only with a new operation. */
+export const pressedOn = (t: Pick<TaskView, "id" | "operation">): string => (t.operation ? (isRewrite(t.operation) ? `${t.operation.id}:${t.operation.rev ?? ""}` : t.operation.id) : t.id);
+
+export type ReviewGroup = { postId: string; title: string; thumb: string | null; lines: ChangeLine[]; editable: boolean; included: boolean };
+/** One entry per post, its destinations under it, in the order the server listed them. */
+export function reviewGroups(lines: readonly ChangeLine[]): ReviewGroup[] {
+  const by = new Map<string, ChangeLine[]>();
+  for (const l of lines) by.set(l.postId, [...(by.get(l.postId) ?? []), l]);
+  return [...by].map(([postId, xs]) => {
+    const open = xs.filter(isEditableRow);
+    return { postId, title: xs[0]!.title || "Untitled post", thumb: xs.find((x) => x.thumb)?.thumb ?? null, lines: xs, editable: open.length > 0, included: open.some((x) => x.status !== "deselected") };
+  });
+}
+
+/** An edit typed and not saved: approving would send the words from before it. */
+export const unsavedIssues = (ids: readonly string[]): Issue[] => ids.map((id) => makeIssue({ area: "caption", kind: `unsaved:${id}`, field: id, severity: "blocking", message: "Save your edit or discard it first." }));
+
 export const editHref = (postId: string): string => `/create?post=${encodeURIComponent(postId)}`;
 export const reconnectHref = (platform: string, returnTo = "/agent"): string => `/api/accounts/${encodeURIComponent(platform)}/connect?returnTo=${encodeURIComponent(returnTo)}`;
 /** A handle reads "@name"; a display name (it has spaces, or a Facebook Page or LinkedIn name) reads as it is. */
@@ -599,7 +678,7 @@ export function captionActions(c: CaptionCard): CardAction[] {
 }
 
 export type AccountChip = { key: string; action: AccountAction; label: string; text: string; href: string | null; accountId: string; platform: string };
-const ACTION_OF: Record<AccountState, AccountAction | null> = { ready: null, not_connected: "connect", needs_reconnect: "reconnect", not_selected: "grant_access", missing_permission: "grant_access" };
+const ACTION_OF: Record<AccountState, AccountAction | null> = { ready: null, not_connected: "connect", needs_reconnect: "reconnect", not_selected: "select_account", agent_denied: "grant_access", missing_permission: "grant_access" };
 const ACTION_LABEL: Record<AccountAction, string> = { grant_access: "Grant Access", select_account: "Select Account", reconnect: "Reconnect", connect: "Connect account" };
 
 /** One chip for an account the agent can't use as it is. null when it is ready. Never says "disconnected" unless the account is. */
@@ -639,7 +718,7 @@ export function resolutionView(r: Resolution | null | undefined, platformLabel: 
   return { notes, chips, choices };
 }
 
-const STATE_WORD: Record<AccountState, string> = { ready: "Ready", not_connected: "Not connected", needs_reconnect: "Needs reconnect", not_selected: "Not allowed for the agent", missing_permission: "Missing permission" };
+const STATE_WORD: Record<AccountState, string> = { ready: "Ready", not_connected: "Not connected", needs_reconnect: "Needs reconnect", not_selected: "Not selected for this chat", agent_denied: "Permission required", missing_permission: "Missing permission" };
 export const accountStateWord = (s: AccountState): string => STATE_WORD[s] ?? s;
 
 /** The collapsible diagnostics, as label/value pairs. Ids and counts only: never a caption. */

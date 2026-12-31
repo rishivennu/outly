@@ -395,6 +395,9 @@ export type OperationCounts = {
   /** R1574: posts the agent may not change yet (access), and posts waiting for a decision (a time that has passed). */
   blocked?: number;
   needsInput?: number;
+  /** R1628: captions still being written, and posts the creator left out of the preview. */
+  writing?: number;
+  deselected?: number;
 };
 
 export type OperationView = {
@@ -405,7 +408,7 @@ export type OperationView = {
   /** Which posts, in words, with the resolved date range. */
   scope: string;
   risk: "reversible" | "high";
-  /** preview | approved | executing | verifying | completed | partial | failed | cancelled | superseded */
+  /** preparing | preview | approved | executing | verifying | completed | partial | failed | cancelled | superseded */
   status: string;
   counts: OperationCounts;
   platforms: string[];
@@ -429,12 +432,38 @@ export type OperationView = {
   undoable?: boolean;
   /** Posts in this change that a teammate already approved: saving new words sends them back for approval. */
   reapprove?: number;
+  /** R1628: the words of this preview can be reworded and posts left out, before the yes. */
+  editable?: boolean;
+  /** R1628: the version on screen; an approval sends it back so a yes is never for a preview that moved on. */
+  rev?: string;
   createdAt: string;
   finishedAt: string | null;
   /** R1574: how it ended (lib/agent/outcome-core.ts OperationOutcome) and its title: Completed, Blocked, No changes required... */
   outcome?: string;
   outcomeLabel?: string;
   result?: OperationResult;
+};
+
+/** R1628: what a task needs before it can go on, kept on the task so the answer to it resumes the same request. */
+export type AccessNeed = {
+  /** lib/agent/operations-core.ts OpPerm: the one kind of work asked for. */
+  op: string;
+  action: string | null;
+  /** "Rewrite scheduled captions in Tenglish" */
+  what: string;
+  unchanged: string[];
+  accounts: AccessAccount[];
+  /** The agent's own switch for this kind of change is off ("Edit captions"). */
+  flag?: "editCaptions" | "manageSchedules" | null;
+};
+export type AccessAccount = {
+  id: string;
+  platform: string;
+  handle: string;
+  name: string | null;
+  state: "agent_denied" | "expired" | "not_connected" | "missing_permission" | "unsupported" | "unavailable";
+  /** The request can't reach any post without it. */
+  required: boolean;
 };
 
 export type TaskView = {
@@ -463,6 +492,8 @@ export type TaskView = {
   captionLanguage?: import("../ai/adapt-core").CaptionLanguage | null;
   /** Only the owner or a manager may approve, retry or continue this one (a retry publishes; an auto-reply speaks for the brand). */
   decideOnly?: boolean;
+  /** R1628: set while the task waits for access. */
+  access?: AccessNeed | null;
   /** R1595: the router v2 cards (scheduled list, caption summary, accounts, diagnostics). Pure type from the card model. */
   cards?: import("@/components/agent/task-card-core").TaskCards | null;
   error: string | null;

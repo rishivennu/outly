@@ -15,8 +15,8 @@ import { accountGroups, platformName } from "./agent-core";
 export const accountName = (a: Pick<AccountCapsView, "handle" | "displayName" | "platform">) => fmtHandle(a.handle) || a.displayName || platformName(a.platform);
 
 const ROW = "flex min-h-11 w-full items-center gap-3 rounded-2xl px-2 py-1.5 text-left";
-/** R1574: one pill look for every control in the bar. */
-export const BAR_PILL = "inline-flex min-h-9 touch:min-h-11 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium text-foreground transition-colors duration-menu hairline [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 aria-[expanded=true]:bg-secondary";
+/** R1574: one pill look for every control in the bar. R1628: as tall as the profiles bar above it, with its corners. */
+export const BAR_PILL = "inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-secondary/50 px-2.5 sm:px-3.5 xl:rounded-[14px] text-[13px] font-medium text-foreground transition-colors duration-menu hairline [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 aria-[expanded=true]:bg-secondary";
 const TOOL = "inline-flex min-h-9 touch:min-h-11 items-center rounded-full px-3 text-[13px] font-medium transition-colors duration-menu [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
 
 export const STATE_TONE: Record<AccountState["key"], string> = {
@@ -50,6 +50,7 @@ function Tick({ on, part = false }: { on: boolean; part?: boolean }) {
  * R1574: it lives in the control bar under the header and is the chat's saved scope. Nothing picked reads "All
  * accounts" (every account the agent may use). Every account can be picked, with its state beside it: picking one
  * never lets the agent act where Settings, Permissions don't allow it, it only narrows the chat to it.
+ * R1628: the control bar picks with ProfilesBar now, so no page shows this one.
  */
 export function AccountPicker({ accounts, picked, onChange, disabled, limits = null, only = [], onShowAll }: { accounts: AccountCapsView[]; picked: string[]; onChange: (ids: string[]) => void; disabled: boolean; limits?: AccountLimits | null; only?: readonly string[]; onShowAll?: () => void }) {
   const [open, setOpen] = useState(false);

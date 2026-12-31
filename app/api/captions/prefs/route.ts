@@ -12,7 +12,7 @@ const schema = z.object({
   custom: z.string().max(20).regex(LANG_RE, "Pick the language from the list."),
 });
 
-/** R1600: the caption plan a creator saved as their default (Original / English / Bilingual / Custom). */
+/** R1600: the caption plan a creator saved as their default (Original / English / Bilingual / Custom / one language only). */
 export const GET = route(async (_req, { user }) => json(await readPrefs(user.id)));
 
 export const PUT = route(

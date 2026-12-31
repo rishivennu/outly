@@ -159,7 +159,7 @@ describe("R1595 account resolver", () => {
 
   test("one handle on two platforms is one account name: both come back, an explicit handle never broadens", () => {
     const r = resolveRefs(ROWS, [{ kind: "handle", text: "mytestchannel" }], scope);
-    expect(r.accounts.map((a) => [a.id, a.state])).toEqual([["a2", "not_selected"], ["a3", "ready"]]);
+    expect(r.accounts.map((a) => [a.id, a.state])).toEqual([["a2", "agent_denied"], ["a3", "ready"]]);
     expect(r.restricted).toBeUndefined();
     const ig = resolveRefs(ROWS, [{ kind: "handle", text: "mytestchannel" }, { kind: "platform", platform: "instagram" }], scope);
     expect(ig.accounts.map((a) => a.id)).toEqual(["a2"]);

@@ -10,12 +10,11 @@ import { connectionsOf, connectionsText } from "../accounts/resolver-core";
 import { platformsIn } from "../intent-core";
 import { namedIn } from "./router-core";
 import type { Entities } from "../intent-core";
-import type { Who } from "../posts";
-import { agentMayUse } from "../policy-core";
+import { mayDo, type Who } from "../posts";
 import type { ScheduledPage } from "../contract";
 import { scheduledTargets } from "../services/scheduled";
 import { loadTaskState, saveTaskState } from "../state/task-state";
-import { nextState, withResolution, withResult } from "../state/task-state-core";
+import { nextState, withFail, withResolution, withResult } from "../state/task-state-core";
 import type { Decision, TaskCtx, TaskStatus } from "../task-core";
 import type { MessageData } from "../views";
 import { applyResolution, cardsFor, contentTypeOf, diagnostics, newCorrelationId, outcomeOf, scheduledCard, unreadAboutPosts } from "./execute-core";
@@ -40,14 +39,14 @@ export type V2 = {
   aiCalls: number;
 };
 
-const OPS_UNSURE = "I couldn't tell what to do with your posts from that. Say what to change and on which posts, for example: write captions for my scheduled Instagram reels.";
+export const OPS_UNSURE = "I couldn't tell what to do with your posts from that. Say what to change and on which posts, for example: write captions for my scheduled Instagram reels.";
 
 
-export async function routeV2(who: Who, conversationId: string | null, text: string, ctx: TaskCtx): Promise<V2> {
+export async function routeV2(who: Who, conversationId: string | null, text: string, ctx: TaskCtx, recent: { role: string; text: string }[] = []): Promise<V2> {
   const started = Date.now();
   const cid = newCorrelationId();
   const [state, rows] = await Promise.all([loadTaskState(who.ownerId, conversationId), accountRows(who)]);
-  const r = await routeTurn({ text, ctx, state, rows, o: { tz: who.tz, now: who.now }, ownerId: who.ownerId, mayUseModel: async () => (await agentGate(who.ownerId, who.settings)).ok });
+  const r = await routeTurn({ text, ctx, state, rows, recent, o: { tz: who.tz, now: who.now }, ownerId: who.ownerId, mayUseModel: async () => (await agentGate(who.ownerId, who.settings)).ok });
   // DECISIONS 5: posts work the rules could not build (named by the model, or unread while the model was out) is said
   // honestly, never handed to the planner.
   const opsUnsure = (r.modelObjective && r.modelObjective !== "create_content" && r.modelObjective !== "answer") || (r.unread && unreadAboutPosts(text));
@@ -83,8 +82,8 @@ export type ScheduledQ = { refs: AccountRef[]; platforms?: Entities["platforms"]
 export type V2Stored = { cards?: TaskCards; scheduledQ?: ScheduledQ };
 
 /** R1598: an account left off the card because this chat isn't set to it is not one the agent is barred from. */
-export function withReasons(who: Pick<Who, "scope" | "settings">, page: ScheduledPage): ScheduledPage {
-  return { ...page, restricted: page.restricted.map((r) => ({ ...r, reason: agentMayUse(who.scope, who.settings.permissions, { id: r.accountId, platform: r.platform ?? "" }) ? "not_selected" : "not_allowed" })) };
+export function withReasons(who: Pick<Who, "scope" | "settings" | "op" | "once">, page: ScheduledPage): ScheduledPage {
+  return { ...page, restricted: page.restricted.map((r) => ({ ...r, reason: mayDo(who, { id: r.accountId, platform: r.platform ?? "" }) ? "not_selected" : "not_allowed" })) };
 }
 
 /** spec 5: scheduled destinations through lane B's service, as the card next to the post list. */
@@ -116,7 +115,7 @@ export async function finishV2(
   who: Who,
   conversationId: string | null,
   v: V2,
-  x: { exec: Entities | null; objective: Objective | null; status: TaskStatus | null; inspected?: number; blocked?: number; changed?: number; failed?: number; cannot?: number; operationId?: string | null; resolution?: Resolution | null; taskId?: string | null; postIds?: string[]; targetIds?: string[]; held?: boolean },
+  x: { exec: Entities | null; objective: Objective | null; status: TaskStatus | null; inspected?: number; blocked?: number; changed?: number; failed?: number; cannot?: number; operationId?: string | null; resolution?: Resolution | null; taskId?: string | null; postIds?: string[]; targetIds?: string[]; held?: boolean; /** R1628: what stopped this ask, null when it went through, absent when the turn asked for nothing. */ fail?: string | null },
 ): Promise<{ state: TaskState; outcome: OutcomeSummary | null }> {
   const route = v.plan?.route ?? { kind: "question" as const, patch: {}, confidence: 1, source: "rules" as const };
   let state = nextState(v.state, { objective: x.objective ?? v.plan?.objective ?? null, patch: route.patch, kind: route.kind }, x.exec, who.now, v.cid);
@@ -124,6 +123,7 @@ export async function finishV2(
   const objective = state.objective;
   const outcome = objective && x.status ? outcomeOf(objective, { status: x.status, inspected: x.inspected, blocked: x.blocked, changed: x.changed, failed: x.failed, cannot: x.cannot, operationId: x.operationId, resolution: x.resolution }, new Date()) : null;
   if (outcome) state = withResult(state, outcome, { postIds: x.postIds, targetIds: x.targetIds, pendingApprovalOpId: x.status === "awaiting_approval" ? (x.operationId ?? null) : undefined });
+  if (x.fail !== undefined) state = withFail(state, x.fail, who.now);
   try {
     await saveTaskState(who.ownerId, conversationId, state);
     await agentLog(who.ownerId, { correlationId: v.cid, stage: "state", actorId: who.actorId, summary: `State turn ${state.turn}.`, data: { before: brief(v.state), after: brief(state) } });

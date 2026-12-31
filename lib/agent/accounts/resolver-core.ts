@@ -4,19 +4,26 @@
  * account comes back with the state the creator can act on, never "disconnected" unless the account row says so.
  */
 import type { Platform } from "../../domain";
-import { agentMayUse, type AccountLimits } from "../policy-core";
+import type { AccountLimits } from "../policy-core";
+import { agentMayDo, type OnceGrant, type OpPerm } from "../operations-core";
+import type { AgentPermissions } from "../types";
 import type { AccountAction, AccountRef, AccountState, Resolution, ResolvedAccount } from "../contract";
 
 export type AccountRow = { id: string; platform: string; username: string | null; displayName: string | null; status: string };
 
 export type ResolveScope = {
   /** The agent settings' account and platform limits. */
-  limits: AccountLimits | null;
+  limits: (AccountLimits & Pick<AgentPermissions, "grants">) | null;
   /** AgentConversation.accountIds; null = the agent-permitted set. */
   pick: string[] | null;
+  /** R1628: the kind of work asked for, and this task's one-time yes: an account can be open to one and not the other. */
+  op?: OpPerm;
+  once?: OnceGrant | null;
   /** What the agent lacks on an account for this objective (capability cells); empty = nothing. */
   missingOf?: (a: AccountRow) => string[];
 };
+
+const allowed = (a: AccountRow, s: ResolveScope) => agentMayDo(null, s.limits, a, s.op ?? "read", s.once);
 
 export const normHandle = (s: string | null | undefined): string => (s ?? "").trim().replace(/^@+/, "").toLowerCase().replace(/\s+/g, "");
 
@@ -46,7 +53,7 @@ const namesOf = (a: AccountRow) => [normHandle(a.username), normHandle(a.display
 export function stateOf(a: AccountRow, s: ResolveScope): { state: AccountState; action?: AccountAction; missing?: string[] } {
   if (a.status === "disconnected") return { state: "not_connected", action: "connect" };
   if (a.status === "needs_reconnect") return { state: "needs_reconnect", action: "reconnect" };
-  if (!agentMayUse(null, s.limits, a)) return { state: "not_selected", action: "grant_access" };
+  if (!allowed(a, s)) return { state: "agent_denied", action: "grant_access" };
   if (s.pick?.length && !s.pick.includes(a.id)) return { state: "not_selected", action: "select_account" };
   const missing = s.missingOf?.(a) ?? [];
   if (missing.length) return { state: "missing_permission", action: "grant_access", missing };
@@ -58,7 +65,7 @@ function view(a: AccountRow, s: ResolveScope, matchedFrom?: string): ResolvedAcc
   return { id: a.id, platform: a.platform as Platform, handle: handleOf(a), state: st.state, ...(st.action ? { action: st.action } : {}), ...(st.missing ? { missing: st.missing } : {}), ...(matchedFrom ? { matchedFrom } : {}) };
 }
 
-export type HandleMatch = { kind: "exact" | "typo"; hits: AccountRow[] } | { kind: "none"; nearest: AccountRow[] };
+export type HandleMatch = { kind: "exact" | "typo" | "part"; hits: AccountRow[] } | { kind: "none"; nearest: AccountRow[] };
 
 /** A typed handle against the accounts (already narrowed to the platform when one was named). Exact wins over a typo. */
 export function matchHandle(typed: string, rows: AccountRow[]): HandleMatch {
@@ -66,6 +73,10 @@ export function matchHandle(typed: string, rows: AccountRow[]): HandleMatch {
   if (!k) return { kind: "none", nearest: [] };
   const exact = rows.filter((a) => namesOf(a).includes(k));
   if (exact.length) return { kind: "exact", hits: exact };
+  // "Curious Minds Telugu" and "curiousminds.telugu" are one name: spaces, dots and dashes are how it is written, not what it is.
+  const plain = (n: string) => n.replace(/[._-]+/g, "");
+  const same = plain(k).length >= 4 ? rows.filter((a) => namesOf(a).some((n) => plain(n) === plain(k))) : [];
+  if (same.length) return { kind: "exact", hits: same };
   const scored = rows
     .map((a) => ({ a, d: Math.min(...namesOf(a).map((n) => editDistance(k, n)), Number.MAX_SAFE_INTEGER), ok: namesOf(a).some((n) => editDistance(k, n) <= typoLimit(k, n)) }))
     .sort((x, y) => x.d - y.d);
@@ -73,9 +84,15 @@ export function matchHandle(typed: string, rows: AccountRow[]): HandleMatch {
   // DECISIONS 3: one name within the limit is used (the same handle on two platforms is one name); two distinct
   // names within it, even at different distances, are a question, never a silent pick.
   if (close.length) return { kind: "typo", hits: close.map((x) => x.a) };
+  // R1628: "curious minds" for curiousminds_telugu: the start of a name, long enough to mean it, with one slip allowed.
+  if (k.length >= PART_MIN) {
+    const begins = rows.filter((a) => namesOf(a).some((n) => n.length > k.length && (n.startsWith(k) || [0, 1, -1].some((o) => editDistance(k, n.slice(0, k.length + o)) <= 1))));
+    if (begins.length) return { kind: "part", hits: begins };
+  }
   return { kind: "none", nearest: scored.slice(0, 3).map((x) => x.a) };
 }
 
+const PART_MIN = 6;
 const onPlatforms = (rows: AccountRow[], ps: Platform[]) => (ps.length ? rows.filter((a) => (ps as string[]).includes(a.platform)) : rows);
 
 /**
@@ -87,6 +104,8 @@ export function resolveRefs(rows: AccountRow[], refs: AccountRef[], s: ResolveSc
   const handles = refs.filter((r): r is Extract<AccountRef, { kind: "handle" }> => r.kind === "handle");
   if (handles.length) {
     const accounts: ResolvedAccount[] = [];
+    // R1628: a named account is used for this request even when the chat is set to others; the reply says so.
+    const named: ResolveScope = { ...s, pick: null };
     const choices: ResolvedAccount[] = [];
     const nearest: ResolvedAccount[] = [];
     const unresolved: string[] = [];
@@ -95,15 +114,15 @@ export function resolveRefs(rows: AccountRow[], refs: AccountRef[], s: ResolveSc
       const m = matchHandle(h.text, pool);
       if (m.kind === "none") {
         unresolved.push(h.text);
-        nearest.push(...m.nearest.filter((a) => a.status !== "disconnected").map((a) => view(a, s)));
+        nearest.push(...m.nearest.filter((a) => a.status !== "disconnected").map((a) => view(a, named)));
         continue;
       }
       const distinct = new Set(m.hits.map((a) => normHandle(handleOf(a))));
       if (distinct.size > 1) {
-        choices.push(...m.hits.map((a) => view(a, s)));
+        choices.push(...m.hits.map((a) => view(a, named)));
         continue;
       }
-      for (const a of m.hits) if (!accounts.some((x) => x.id === a.id)) accounts.push(view(a, s, m.kind === "typo" ? h.text : undefined));
+      for (const a of m.hits) if (!accounts.some((x) => x.id === a.id)) accounts.push(view(a, named, m.kind === "exact" ? undefined : h.text));
     }
     // An ambiguous name is asked about with its choices as buttons; a name that wasn't found is still said (N13).
     const status: Resolution["status"] = choices.length ? "ambiguous" : unresolved.length ? "unresolved" : "resolved";
@@ -113,7 +132,7 @@ export function resolveRefs(rows: AccountRow[], refs: AccountRef[], s: ResolveSc
   const live = onPlatforms(rows, platforms).filter((a) => a.status !== "disconnected");
   if (refs.some((r) => r.kind === "all_connected")) return { status: "resolved", accounts: live.map((a) => view(a, s)), refs };
   // "attached", "selected", "this", a platform or nothing: the chat's pick, else what the agent settings allow.
-  const inScope = (a: AccountRow) => (s.pick?.length ? s.pick.includes(a.id) : agentMayUse(null, s.limits, a));
+  const inScope = (a: AccountRow) => (s.pick?.length ? s.pick.includes(a.id) : allowed(a, s));
   const accounts = live.filter(inScope).map((a) => view(a, s));
   const restricted = live.filter((a) => !inScope(a)).map((a) => view(a, s));
   return { status: accounts.length || !restricted.length ? "resolved" : "unresolved", accounts, ...(restricted.length ? { restricted } : {}), refs };
@@ -123,6 +142,8 @@ export const readyIds = (r: Resolution): string[] => r.accounts.filter((a) => a.
 
 const at = (h: string) => (/\s/.test(h) ? h : `@${h.replace(/^@+/, "")}`);
 const list = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}`);
+
+const DENIED = (h: string) => `${h} is connected, but the agent isn't allowed to use it yet.`;
 
 /** One account's state in words (DECISIONS 2). Null when it is ready. */
 export function stateText(a: ResolvedAccount): string | null {
@@ -135,7 +156,9 @@ export function stateText(a: ResolvedAccount): string | null {
     case "needs_reconnect":
       return `${h} needs reconnecting before the agent can use it.`;
     case "not_selected":
-      return a.action === "select_account" ? `${h} is connected, but this chat is set to other accounts. Select it to use it here.` : `${h} is connected, but the agent isn't allowed to use it yet.`;
+      return a.action === "grant_access" ? DENIED(h) : `${h} is connected, but this chat is set to other accounts. Select it to use it here.`;
+    case "agent_denied":
+      return DENIED(h);
     case "missing_permission":
       return `${h} is connected, but the agent isn't allowed to ${a.missing?.length ? a.missing.join(", ").replace(/_/g, " ") : "do that"} on it yet.`;
   }

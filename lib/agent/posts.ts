@@ -8,6 +8,7 @@ import { ACTIVE_WHERE, searchWhere } from "../posts/library";
 import { postAccountWhere } from "../profiles-core";
 import type { Entities, StatusFilter } from "./intent-core";
 import { agentMayUse } from "./policy-core";
+import { agentMayDo, type OnceGrant, type OpPerm } from "./operations-core";
 import { SCHEDULED_TARGET_STATUSES } from "./contract";
 import { editedHere, type EditedTexts } from "./captions/caption-state-core";
 import { editedTexts } from "./services/scheduled";
@@ -23,10 +24,10 @@ import type { PostLine } from "./views";
  * was due). Archived and deleted posts, and posts that are going out right now, are never returned.
  */
 
-/** Who the agent is working for on this turn. */
+/** Who the agent is working for on this turn. R1628: `op` is the kind of work being done and `once` this task's one-time yes; both decide which accounts are open to it. */
 /** `reachesAll`: the owner or a manager with every account (lib/agent/task.ts reachOf). Left out, only the person's own tasks. */
 /** `pick` (R1574): the accounts this chat is scoped to (lib/agent/settings.ts conversationScope). It narrows which posts are looked at and never grants anything. */
-export type Who = { ownerId: string; actorId: string; scope: string[] | null; settings: AgentSettingsView; tz: string; now: Date; reachesAll?: boolean; pick?: string[] | null };
+export type Who = { ownerId: string; actorId: string; scope: string[] | null; settings: AgentSettingsView; tz: string; now: Date; reachesAll?: boolean; pick?: string[] | null; op?: OpPerm; once?: OnceGrant | null };
 
 export type PostQuery = {
   statuses: StatusFilter[];
@@ -126,14 +127,18 @@ export function whereOf(who: Pick<Who, "ownerId" | "scope">, q: PostQuery): Pris
   return { userId: who.ownerId, AND };
 }
 
+/** R1628: the one check every tool uses for an account: the settings, a grant for this kind of change, or this task's yes.
+ *  Without an `op` only the settings' own account list counts, so a caller that forgot to say what it does gets less, never more. */
+export const mayDo = (who: Pick<Who, "scope" | "settings" | "op" | "once">, a: { id: string | null | undefined; platform: string }): boolean => (who.op ? agentMayDo(who.scope, who.settings.permissions, a, who.op, who.once) : agentMayUse(who.scope, who.settings.permissions, a));
+
 /** The destinations of a post this turn may touch: the asked platforms and accounts, and only accounts the agent may use. */
-export function targetsInScope(who: Pick<Who, "scope" | "settings">, post: FoundPost, q: Pick<PostQuery, "platforms" | "accountIds" | "excludeTargetIds">): FoundTarget[] {
+export function targetsInScope(who: Pick<Who, "scope" | "settings" | "op" | "once">, post: FoundPost, q: Pick<PostQuery, "platforms" | "accountIds" | "excludeTargetIds">): FoundTarget[] {
   const skip = q.excludeTargetIds?.length ? new Set(q.excludeTargetIds) : null;
   return post.targets.filter((t) => {
     if (q.platforms?.length && !(q.platforms as string[]).includes(t.platform)) return false;
     if (q.accountIds?.length && !(t.socialAccountId && q.accountIds.includes(t.socialAccountId))) return false;
     if (skip?.has(t.id)) return false;
-    return agentMayUse(who.scope, who.settings.permissions, { id: t.socialAccountId, platform: t.platform });
+    return mayDo(who, { id: t.socialAccountId, platform: t.platform });
   });
 }
 
@@ -141,14 +146,14 @@ export function targetsInScope(who: Pick<Who, "scope" | "settings">, post: Found
  * R1574: the destinations of a post the creator may work on but the agent settings keep the agent away from. They are
  * shown as blocked (with Review permissions), never silently left out.
  */
-export function blockedTargets(who: Pick<Who, "scope" | "settings">, post: FoundPost, q: Pick<PostQuery, "platforms" | "accountIds" | "excludeTargetIds">): FoundTarget[] {
+export function blockedTargets(who: Pick<Who, "scope" | "settings" | "op" | "once">, post: FoundPost, q: Pick<PostQuery, "platforms" | "accountIds" | "excludeTargetIds">): FoundTarget[] {
   const skip = q.excludeTargetIds?.length ? new Set(q.excludeTargetIds) : null;
   return post.targets.filter((t) => {
     if (q.platforms?.length && !(q.platforms as string[]).includes(t.platform)) return false;
     if (q.accountIds?.length && !(t.socialAccountId && q.accountIds.includes(t.socialAccountId))) return false;
     if (skip?.has(t.id)) return false;
     const a = { id: t.socialAccountId, platform: t.platform };
-    return agentMayUse(who.scope, null, a) && !agentMayUse(who.scope, who.settings.permissions, a);
+    return agentMayUse(who.scope, null, a) && !mayDo(who, a);
   });
 }
 
@@ -243,9 +248,9 @@ export async function getPost(who: Who, id: string): Promise<FoundPost | null> {
 }
 
 /** Connected accounts by the names the creator typed (a handle or a display name). Unknown names come back as they were. */
-export async function resolveAccounts(who: Pick<Who, "ownerId" | "scope" | "settings">, names: string[]): Promise<{ ids: string[]; unknown: string[]; all: { id: string; platform: string; name: string }[] }> {
+export async function resolveAccounts(who: Pick<Who, "ownerId" | "scope" | "settings" | "op" | "once">, names: string[]): Promise<{ ids: string[]; unknown: string[]; all: { id: string; platform: string; name: string }[] }> {
   const rows = await db.socialAccount.findMany({ where: { userId: who.ownerId, status: { not: "disconnected" } }, select: { id: true, platform: true, username: true, displayName: true }, orderBy: { createdAt: "asc" } });
-  const usable = rows.filter((a) => agentMayUse(who.scope, who.settings.permissions, a));
+  const usable = rows.filter((a) => mayDo(who, a));
   // R1574: a named account the agent settings leave out is still found, so the change can show it as blocked.
   const reachable = rows.filter((a) => agentMayUse(who.scope, null, a));
   const norm = (s: string | null | undefined) => (s ?? "").trim().replace(/^@/, "").toLowerCase();

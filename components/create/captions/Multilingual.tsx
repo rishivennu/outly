@@ -1,11 +1,11 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Check, Copy, Languages, RotateCcw } from "lucide-react";
+import { Check, Copy, Languages, Loader2, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/field";
 import { api, ApiError } from "@/lib/client/api";
 import { probeAudio, probeAudioAt } from "@/lib/client/captions";
-import { languageName, VERSION_LANGUAGES } from "@/lib/captions/languages";
+import { langKey, languageName, VERSION_LANGUAGES } from "@/lib/captions/languages";
 import type { PlatformCopy } from "@/lib/ai/creative";
 import { withHashtags } from "@/lib/ai/adapt-core";
 import { PLATFORM_META, platformLength, type Platform } from "@/lib/domain";
@@ -25,16 +25,20 @@ import {
   isPlanMode,
   mainLanguage,
   mainMismatch,
-  needsPick,
   parseDetection,
   PLAN_LABEL,
   PLAN_MODES,
+  planMain,
+  planNeedsLanguage,
+  planNeedsPick,
   planVersions,
+  planWith,
   sourceFor,
   speechOf,
   splitStory,
   takeVersion,
   VERSION_MAX,
+  wrongLanguage,
   type CaptionPlan,
   type Detection,
   type Merged,
@@ -72,6 +76,8 @@ export interface MultilingualDeps {
   toast: (m: string, tone?: "info" | "ok") => void;
   /** R1607: puts the main-language caption in the Story box when the watch wrote it in another language. */
   replaceStory?: (story: string, wrong: string) => void;
+  /** R1628: the creator asked for the caption in another language and it came: the new words, and the ones they replace. */
+  onRewritten?: (story: string, was: string) => void;
 }
 
 const SEG = "inline-flex min-h-11 min-w-0 items-center justify-center rounded-full px-3 text-[13px] font-semibold transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
@@ -80,7 +86,7 @@ const OFF = "text-muted-foreground [@media(hover:hover)]:hover:text-foreground";
 const SELECT = "h-11 cursor-pointer rounded-full bg-secondary px-3 text-[13px] font-semibold text-foreground hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 export const planOf = (m: MultiMeta | undefined, prefs: Prefs | null): CaptionPlan =>
-  m?.mode && isPlanMode(m.mode) ? (m.mode === "custom" ? { mode: "custom", custom: m.custom || prefs?.plan.custom || "en" } : { mode: m.mode }) : (prefs?.plan ?? DEFAULT_PLAN);
+  m?.mode && isPlanMode(m.mode) ? planWith(m.mode, m.custom || prefs?.plan.custom) : (prefs?.plan ?? DEFAULT_PLAN);
 
 export function useMultilingual(d: MultilingualDeps) {
   const ml = d.ml ?? emptyMulti();
@@ -120,16 +126,20 @@ export function useMultilingual(d: MultilingualDeps) {
   // No probe answer (skipped, no AI on the plan, still hearing): the watch's caption is in the speaker's language.
   const textDet = main.text.trim() ? detectLanguage([{ text: main.text, origin: "text" }]) : null;
   const det: Detection | null = ml.det ?? (hearing !== "hearing" ? textDet : null);
-  const lang = mainLanguage(det, ml.pick);
-  // R1607: an English caption for a Telugu video is not the Telugu caption: it stays as what it is, and the Telugu is written.
-  const off = (ml.det?.origin !== "text" || !!ml.pick) && mainMismatch(lang, main.text);
-  const head = off ? (mainLanguage(textDet) !== lang ? mainLanguage(textDet) : "en") : lang;
   const plan = planOf(ml, prefs);
+  /** R1628: one language asked for ("Tenglish only"): the main caption is in it, whatever the video speaks. */
+  const only = plan.mode === "only";
+  const lang = planMain(plan, det, ml.pick);
+  // R1607: an English caption for a Telugu video is not the Telugu caption: it stays as what it is, and the Telugu is written.
+  const off = only ? wrongLanguage(lang, main.text) : (ml.det?.origin !== "text" || !!ml.pick) && mainMismatch(lang, main.text);
+  const head = off ? (mainLanguage(textDet) !== lang ? mainLanguage(textDet) : "en") : lang;
   const langs = planVersions(plan, lang);
   const stored = (l: string): Version => ({ lang: l, text: ml.versions[l]?.text ?? "", tags: ml.versions[l]?.tags ?? "" });
   const versions: Version[] = langs.map((l) => (l === head ? { lang: l, text: main.text, tags: main.tags } : stored(l)));
   const missing = langs.filter((l) => l !== head && !ml.versions[l]?.text.trim());
-  const ask = needsPick(det, ml.pick);
+  const ask = planNeedsPick(plan, det, ml.pick);
+  const planNow = useRef(plan);
+  planNow.current = plan;
   const many = versions.filter((v) => v.text.trim()).length > 1;
 
   const write = useCallback(
@@ -303,7 +313,9 @@ export function useMultilingual(d: MultilingualDeps) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([hearDone.current, new Promise<void>((ok) => (timer = setTimeout(ok, ms)))]);
     clearTimeout(timer);
-    return speechOf(mlNow.current, heardDet.current, heard.current);
+    const s = speechOf(mlNow.current, heardDet.current, heard.current);
+    // R1628: with one language asked for, the watch writes in that one from the start.
+    return planNow.current.mode === "only" ? { ...s, language: langKey(planNow.current.custom) || s.language } : s;
   }, []);
 
   /** The watch's caption landed: the other version(s) follow on the watch's ticket. */
@@ -319,11 +331,49 @@ export function useMultilingual(d: MultilingualDeps) {
   };
   const choosePlan = (mode: PlanMode, custom?: string) => {
     armed.current = true;
-    d.setMl((m) => ({ ...m, mode, custom: mode === "custom" ? custom || m.custom || plan.custom || "en" : m.custom }));
+    d.setMl((m) => ({ ...m, mode, custom: planNeedsLanguage(mode) ? custom || m.custom || plan.custom || "en" : m.custom }));
+  };
+  const [rewriting, setRewriting] = useState("");
+  const rewriteCtl = useRef<AbortController | null>(null);
+  /**
+   * R1628: the caption already there, in one other language ("make this Tenglish"). The words are rewritten as they
+   * are, never written again from the video; the places follow it. With no caption yet the plan is set, so the watch
+   * writes in that language from the start.
+   */
+  const rewriteIn = async (code: string) => {
+    const to = langKey(code);
+    if (!to || rewriting) return;
+    const was = d.story;
+    if (!main.text.trim()) return choosePlan("only", to);
+    rewriteCtl.current?.abort();
+    writeCtl.current?.abort();
+    const ctl = new AbortController();
+    rewriteCtl.current = ctl;
+    setRewriting(to);
+    try {
+      const said = (d.transcript() || heard.current).trim();
+      const r = await api<{ text: string }>("/api/captions/rewrite", { method: "POST", json: { action: "text", language: to, text: main.text.slice(0, 12_000), ...(said ? { heard: said.slice(0, 12_000) } : {}), ...(d.seen.trim() ? { seen: d.seen.slice(0, 1200) } : {}) }, signal: ctl.signal });
+      if (ctl.signal.aborted) return;
+      const text = r.text.trim();
+      const tags = main.tags ?? "";
+      armed.current = false;
+      d.setMl((m) => ({ ...takeVersion(m, to, text, tags, true).meta, mode: "only", custom: to, publish: {} }));
+      d.onRewritten?.(tags ? withHashtags(text, tags) : text, was);
+      setTab("main");
+      setStatus({});
+      d.toast(`Your caption is in ${languageName(to)} now.`, "ok");
+    } catch (e) {
+      if (!ctl.signal.aborted) d.toast(e instanceof ApiError ? e.message : `Couldn't write it in ${languageName(to)} just now. Your caption is unchanged.`, "info");
+    } finally {
+      if (rewriteCtl.current === ctl) {
+        rewriteCtl.current = null;
+        setRewriting("");
+      }
+    }
   };
   const saveDefault = async () => {
     try {
-      const p = await api<Prefs>("/api/captions/prefs", { method: "PUT", json: plan.mode === "custom" ? { mode: plan.mode, custom: plan.custom ?? "en" } : { mode: plan.mode } });
+      const p = await api<Prefs>("/api/captions/prefs", { method: "PUT", json: planNeedsLanguage(plan.mode) ? { mode: plan.mode, custom: plan.custom ?? "en" } : { mode: plan.mode } });
       setPrefs(p);
       d.toast("Saved. New videos start this way.", "ok");
     } catch (e) {
@@ -383,7 +433,7 @@ export function useMultilingual(d: MultilingualDeps) {
     return c.platform === "youtube" ? { ...c, description: text, hashtags: tags || c.hashtags, note } : { ...c, caption: text, hashtags: tags, note };
   };
 
-  return { ml, det, lang, plan, langs, versions, missing, ask, many, hearing, status, offers, tab, setTab, prefs, write, reset, hear, speech, afterWatch, pick, choosePlan, saveDefault, edit, replace, dismiss, publish, editCombined, choiceFor, sourceOf, keyText, dress, merged, merging, mergeNow };
+  return { ml, det, lang, plan, langs, versions, missing, ask, many, hearing, status, offers, tab, setTab, prefs, write, reset, hear, speech, afterWatch, pick, choosePlan, saveDefault, edit, replace, dismiss, publish, editCombined, choiceFor, sourceOf, keyText, dress, merged, merging, mergeNow, rewriteIn, rewriting };
 }
 
 export type Multilingual = ReturnType<typeof useMultilingual>;
@@ -404,6 +454,37 @@ function LanguageSelect({ value, onChange, label, exclude }: { value: string; on
     </select>
   );
 }
+
+/** R1628: the whole caption in one language. The value stays on the language it is in, so picking another moves it on. */
+function RewriteSelect({ value, busy, onPick }: { value: string; busy: string; onPick: (c: string) => void }) {
+  return (
+    <span className="inline-flex items-center gap-2" data-testid="ml-rewrite">
+      <select aria-label="Rewrite the caption in one language" value={busy || value} disabled={!!busy} onChange={(e) => e.target.value && onPick(e.target.value)} className={SELECT}>
+        <option value="">Rewrite in...</option>
+        {CHOICES.map((c) => (
+          <option key={c.code} value={c.code}>
+            {c.name} only
+          </option>
+        ))}
+      </select>
+      {busy && (
+        <span role="status" className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
+          <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Writing in {languageName(busy)}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Arrow keys move inside a radio group, as a creator on a keyboard expects. */
+const segKeys = (e: KeyboardEvent<HTMLButtonElement>) => {
+  if (!["ArrowRight", "ArrowLeft"].includes(e.key)) return;
+  e.preventDefault();
+  const all = [...(e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]") ?? [])];
+  const next = all[(all.indexOf(e.currentTarget) + (e.key === "ArrowRight" ? 1 : -1) + all.length) % all.length];
+  next?.focus();
+  next?.click();
+};
 
 /** "Detected: Telugu" with Change, or "Not sure what language this is" with a picker. */
 export function LanguageBar({ m }: { m: Multilingual }) {
@@ -447,21 +528,25 @@ export function LanguageBar({ m }: { m: Multilingual }) {
   );
 }
 
-/** Original / English / Bilingual / Custom, with the Custom language and Save as my default. */
+/** The plans with a button of their own; "one language" is the select beside them. */
+const SEG_MODES = PLAN_MODES.filter((m) => m !== "only");
+
+/** Original / English / Bilingual / Custom, one language only, and Save as my default. */
 export function PlanControl({ m }: { m: Multilingual }) {
   const cur = m.plan.mode;
-  const savedSame = !!m.prefs?.saved && m.prefs.plan.mode === cur && (cur !== "custom" || m.prefs.plan.custom === m.plan.custom);
+  const savedSame = !!m.prefs?.saved && m.prefs.plan.mode === cur && (!planNeedsLanguage(cur) || m.prefs.plan.custom === m.plan.custom);
   return (
     <div className="mt-2" data-testid="ml-plan">
       <div role="radiogroup" aria-label="Caption languages" className="gseg grid grid-cols-4 gap-1 rounded-full bg-secondary/70 p-1 hairline">
-        {PLAN_MODES.map((mode) => (
-          <button key={mode} type="button" role="radio" aria-checked={cur === mode} onClick={() => m.choosePlan(mode)} className={cn(SEG, "px-1.5", cur === mode ? ON : OFF)}>
+        {SEG_MODES.map((mode, i) => (
+          <button key={mode} type="button" role="radio" aria-checked={cur === mode} tabIndex={cur === mode || (cur === "only" && i === 0) ? 0 : -1} onKeyDown={segKeys} onClick={() => m.choosePlan(mode)} className={cn(SEG, "px-1.5", cur === mode ? ON : OFF)}>
             <span className="truncate">{PLAN_LABEL[mode]}</span>
           </button>
         ))}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {cur === "custom" && <LanguageSelect value={m.plan.custom ?? "en"} label="Custom caption language" exclude={m.lang} onChange={(c) => m.choosePlan("custom", c)} />}
+        <RewriteSelect value={cur === "only" ? (m.plan.custom ?? "") : ""} busy={m.rewriting} onPick={(c) => void m.rewriteIn(c)} />
         {!savedSame && (
           <Button type="button" variant="subtle" size="sm" className="min-h-11 rounded-full px-3.5" onClick={() => void m.saveDefault()}>
             Save as my default

@@ -82,7 +82,7 @@ describe("L3 the row's language", () => {
     expect(rowLanguage({ ...emptyMulti(), det: det("te", "ok", "latin") }, { mode: "bilingual" })).toMatchObject({ state: "ok", label: "Tenglish + English" });
   });
   test("choices include Telugu's two scripts", () => {
-    expect(rowPlanChoices("te").map((c) => c.label)).toEqual(["Telugu + English", "Telugu only", "English only", "Telugu + Tenglish"]);
+    expect(rowPlanChoices("te").filter((c) => !c.id.startsWith("only:")).map((c) => c.label)).toEqual(["Telugu + English", "Telugu only", "English only", "Telugu + Tenglish"]);
     expect(rowPlanChoices("te-Latn").map((c) => c.label)).toContain("Tenglish + Telugu");
   });
   test("an unsure row keeps its unused ticket; the pick spends it, and storyMeta never holds it", async () => {

@@ -63,7 +63,7 @@ describe("CaptionSummary, AccountActionChip, DiagnosticsPanel", () => {
   });
 
   test("chips: Grant Access is a button, Reconnect is a link to the connect flow", () => {
-    const grant = accountChip({ id: "a2", platform: "instagram", handle: "brightpixel_studio", state: "not_selected" }, label)!;
+    const grant = accountChip({ id: "a2", platform: "instagram", handle: "brightpixel_studio", state: "agent_denied" }, label)!;
     expect(renderToStaticMarkup(createElement(AccountActionChip, { chip: grant, onGrant: () => {} }))).toMatch(/<button[^>]*>.*Grant Access<\/button>/);
     const re = accountChip({ id: "a5", platform: "youtube", handle: "brand_yt", state: "needs_reconnect" }, label)!;
     expect(renderToStaticMarkup(createElement(AccountActionChip, { chip: re }))).toContain('href="/api/accounts/youtube/connect?returnTo=%2Fagent"');
@@ -110,7 +110,7 @@ describe("TaskCard picks the v2 card", () => {
   test("a scheduled task renders the list with its account step and diagnostics", () => {
     const t = task({
       scheduled: { rows: [row(2)], total: 1, nextCursor: null, restricted: [], unlinked: 0 },
-      resolution: { status: "resolved", accounts: [{ id: "a2", platform: "instagram", handle: "brightpixel_studio", state: "not_selected" }], refs: [] },
+      resolution: { status: "resolved", accounts: [{ id: "a2", platform: "instagram", handle: "brightpixel_studio", state: "agent_denied" }], refs: [] },
       diagnostics: { objective: "retrieve_scheduled", accounts: [], filters: {}, counts: {}, correlationId: "cid-12345678" },
     });
     const html = renderToStaticMarkup(createElement(TaskCard, { task: t, disabled: false, canDecide: true, onTask: () => {}, onSay: () => {}, onScope: () => {}, onGrant: () => {} }));

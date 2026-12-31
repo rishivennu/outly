@@ -61,6 +61,8 @@ export type ProfilesBarProps = {
   wide?: boolean;
   /** Below 1280px (phones and tablets): one menu button instead of the row. */
   menu?: boolean;
+  /** On a phone the menu button shows a picked profile or platform as its photo or logo alone; its name is in the label. */
+  logos?: boolean;
   /**
    * Below 640px too: the platforms, like Home, instead of the row of photos. A platform's own page, which lists only its
    * own profiles from 640px up, hands over every profile here and where each platform's page is.
@@ -71,7 +73,7 @@ export type ProfilesBarProps = {
   className?: string;
 };
 
-export function ProfilesBar({ accounts, pick, onPick, label = "Profiles", counts, countWord = "waiting for a reply", problems = [], elsewhere = [], elsewhereTitle, single = false, wide = false, menu = false, phone, loading = false, className }: ProfilesBarProps) {
+export function ProfilesBar({ accounts, pick, onPick, label = "Profiles", counts, countWord = "waiting for a reply", problems = [], elsewhere = [], elsewhereTitle, single = false, wide = false, menu = false, logos = false, phone, loading = false, className }: ProfilesBarProps) {
   const list = useMemo(() => orderProfiles(accounts), [accounts]);
   const now = cleanPick(pick, list);
   const shown = single ? pick.slice(0, 1) : now;
@@ -129,7 +131,7 @@ export function ProfilesBar({ accounts, pick, onPick, label = "Profiles", counts
             <PlatformRow list={away.accounts} pick={shown} onPick={onPick} label={label} single countWord={countWord} phone pages={away} />
           </div>
         )}
-        {menu && <AllProfiles look="menu" list={list} pick={shown} single={single} hidden={0} counts={counts} countWord={countWord} onPick={onPick} className="xl:hidden" />}
+        {menu && <AllProfiles look="menu" logos={logos} list={list} pick={shown} single={single} hidden={0} counts={counts} countWord={countWord} onPick={onPick} className="xl:hidden" />}
         {!single && !menu && !phone && (
           <button type="button" aria-pressed={all} aria-label={`All profiles, ${list.length}`} onClick={() => go([])} className={cn("inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 max-sm:px-1.5 text-sm font-semibold", EASE, FOCUS, all ? ON : cn(OFF, "text-muted-foreground"), wide && "sm:hidden")}>
             <span aria-hidden="true">All</span>
@@ -212,7 +214,7 @@ function Face({ a, on, dim, named, count, countWord, onOnly, onAdd }: { a: BarPr
 }
 
 /** What the menu button says: the one profile, the whole platform, or how many of them. */
-function PickName({ list, pick }: { list: readonly BarProfile[]; pick: ProfilePick }) {
+function PickName({ list, pick, logos }: { list: readonly BarProfile[]; pick: ProfilePick; logos: boolean }) {
   const one = pick.length === 1 ? list.find((a) => a.id === pick[0]) : undefined;
   const whole = wholePlatform(pick, list);
   const [icon, text, n] = one
@@ -223,7 +225,7 @@ function PickName({ list, pick }: { list: readonly BarProfile[]; pick: ProfilePi
   return (
     <span aria-hidden="true" className="flex min-w-0 flex-1 items-center gap-2.5">
       {icon}
-      <span className="min-w-0 truncate">{text}</span>
+      <span className={cn("min-w-0 truncate", logos && (one || whole) && "max-sm:hidden")}>{text}</span>
       {n !== null && <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">{n}</span>}
     </span>
   );
@@ -233,7 +235,7 @@ function PickName({ list, pick }: { list: readonly BarProfile[]; pick: ProfilePi
  * Every connected profile: search, one platform at a time, and a tick each to pick several. `look="menu"` (R1625) is the
  * one selector of a phone and a tablet (two columns there): a tap on a name, a platform or All switches and closes; the tick at the end adds that profile.
  */
-function AllProfiles({ list, pick, single, hidden, counts, countWord, onPick, look = "list", className }: { list: readonly BarProfile[]; pick: ProfilePick; single: boolean; hidden: number; counts?: Readonly<Record<string, number>>; countWord: string; onPick: (next: string[]) => void; look?: "list" | "menu"; className?: string }) {
+function AllProfiles({ list, pick, single, hidden, counts, countWord, onPick, look = "list", logos = false, className }: { list: readonly BarProfile[]; pick: ProfilePick; single: boolean; hidden: number; counts?: Readonly<Record<string, number>>; countWord: string; onPick: (next: string[]) => void; look?: "list" | "menu"; logos?: boolean; className?: string }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const panel = useRef<HTMLDivElement>(null);
@@ -255,7 +257,7 @@ function AllProfiles({ list, pick, single, hidden, counts, countWord, onPick, lo
       <Popover.Trigger asChild>
         {menu ? (
           <button type="button" data-profiles-menu="" aria-label={`Profiles: ${pickText(pick, list)}`} className={cn("glass flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-full px-4 text-[15px] font-medium hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", className)}>
-            <PickName list={list} pick={pick} />
+            <PickName list={list} pick={pick} logos={logos} />
             <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none", open && "rotate-180")} aria-hidden="true" />
           </button>
         ) : (

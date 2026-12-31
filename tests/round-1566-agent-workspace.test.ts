@@ -625,7 +625,7 @@ describe("R1566 the page, in the source", () => {
     expect(thread).toContain("{current && showRunCard(current) ? (");
     expect(thread).toContain(") : rid && item && run?.id !== rid && showRunCard(item) ? (");
     expect(thread).toContain('<ExecCard shape={runShape(layout, current.status)} summary={runSummary(current)} title="Plan">');
-    expect(thread).toContain('<ExecCard shape={shape} summary={taskSummary(task)} title="Review this change">');
+    expect(thread).toContain('<ExecCard shape={shape} summary={taskSummary(task)} title={isRewrite(task.operation) ? "Review caption changes" : "Review this change"}>');
     expect(thread).toContain("const shape = task ? taskShape(layout, cardKind(task)) : null;");
     expect(view).toContain("layout={layout}");
     expect(card).toContain('if (shape === "full") return <>{children}</>;');

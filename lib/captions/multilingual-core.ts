@@ -358,16 +358,21 @@ export function detectionLabel(d: Detection | null | undefined): string {
 
 /* ---------------- the caption plan ---------------- */
 
-export const PLAN_MODES = ["original", "english", "bilingual", "custom"] as const;
+/** R1628: "only" = ONE language, whatever the video speaks ("Tenglish only"); `custom` holds it. */
+export const PLAN_MODES = ["original", "english", "bilingual", "custom", "only"] as const;
 export type PlanMode = (typeof PLAN_MODES)[number];
 export interface CaptionPlan {
   mode: PlanMode;
-  /** custom only: the language written beside the video's own. */
+  /** custom: the language written beside the video's own. only: the one language written. */
   custom?: string;
 }
 /** Never chosen: bilingual, which is English only for an English (or wordless) video. */
 export const DEFAULT_PLAN: CaptionPlan = { mode: "bilingual" };
-export const PLAN_LABEL: Record<PlanMode, string> = { original: "Original", english: "English", bilingual: "Bilingual", custom: "Custom" };
+export const PLAN_LABEL: Record<PlanMode, string> = { original: "Original", english: "English", bilingual: "Bilingual", custom: "Custom", only: "One language" };
+/** R1628: the plans that name a language of their own. */
+export const planNeedsLanguage = (m: unknown): boolean => m === "custom" || m === "only";
+/** A saved or sent plan with its language in place (never "only" of nothing). */
+export const planWith = (mode: PlanMode, custom?: string | null): CaptionPlan => (planNeedsLanguage(mode) ? { mode, custom: langKey(custom ?? "") || "en" } : { mode });
 export const isPlanMode = (v: unknown): v is PlanMode => typeof v === "string" && (PLAN_MODES as readonly string[]).includes(v);
 
 /** The language the main caption is in: the creator's pick, else a confident detection, else English. */
@@ -390,8 +395,13 @@ export function speechOf(ml: { pick?: string; det?: Detection | null } | null | 
  * language's version is written for real instead of the English being labelled as it. English is never flagged here.
  */
 export function mainMismatch(lang: string, text: string): boolean {
+  return base(lang) !== "en" && wrongLanguage(lang, text);
+}
+
+/** R1628: the text is not in that language, English asked for included. Too short to tell = not wrong. */
+export function wrongLanguage(lang: string, text: string): boolean {
   const k = base(lang);
-  if (!k || k === "en" || !text.trim()) return false;
+  if (!k || !text.trim()) return false;
   const bad = versionProblem(k, text, isLatinKey(k) ? "latin" : "native");
   return !!bad && !/only \d+ chars|^no /.test(bad);
 }
@@ -416,12 +426,18 @@ export function planVersions(plan: CaptionPlan | null | undefined, main: string)
     p.mode === "original" ? [o]
     : p.mode === "english" ? [o, "en"]
     : p.mode === "custom" ? [o, base(p.custom) || "en"]
+    : p.mode === "only" ? [base(p.custom) || o]
     : [o, "en"];
   return [...new Set(out)];
 }
 
 /** Whether the creator must pick before anything is written in a language: unsure, or no speech, and no pick yet. */
 export const needsPick = (d: Detection | null | undefined, pick?: string | null) => !pick && (!d || d.status !== "ok");
+
+/** R1628: with one language asked for, what the video speaks no longer has to be known. */
+export const planNeedsPick = (plan: CaptionPlan | null | undefined, d: Detection | null | undefined, pick?: string | null) => plan?.mode !== "only" && needsPick(d, pick);
+/** R1628: the language the main caption is written in under this plan. */
+export const planMain = (plan: CaptionPlan | null | undefined, d: Detection | null | undefined, pick?: string | null): string => (plan?.mode === "only" && base(plan.custom)) || mainLanguage(d, pick);
 
 /* ---------------- verdicts ---------------- */
 
@@ -747,7 +763,7 @@ export function defaultChoice(p: Platform, plan: CaptionPlan | null | undefined,
   const mode = plan?.mode ?? DEFAULT_PLAN.mode;
   if (versions.filter((v) => v.text.trim()).length < 2) return mode === "english" ? "english" : "original";
   if (mode === "english") return "english";
-  if (mode === "original") return "original";
+  if (mode === "original" || mode === "only") return "original";
   const m = freshMerged(merged, versions);
   if (m && mergedFor(p, m, [])) return "combined";
   return combine(versions, p).ok ? "combined" : "original";
@@ -853,7 +869,7 @@ export function parseMulti(raw: unknown): MultiMeta | null {
   const latn = pick && LANG_RE.test(pick) ? "" : mainLanguage(det);
   if (isLatinKey(latn)) {
     const b = bare(latn);
-    const asked = x.mode === "custom" && langKey(custom) === b;
+    const asked = planNeedsLanguage(x.mode) && langKey(custom) === b;
     if (versions[b] && !versions[latn] && !asked && (letterShares(versions[b]!.text).Latin ?? 0) >= 0.85) {
       versions[latn] = versions[b]!;
       delete versions[b];

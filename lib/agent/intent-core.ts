@@ -12,6 +12,8 @@ import { atLocal, civilAt, parseTime, resolveDay, resolveRange, timeLabel, type 
 import { parseTags } from "./caption-edit-core";
 import { languageIn, type CaptionLanguage } from "./captions/caption-language-core";
 import { LANG_WORDS, languagesIn } from "../captions/post-captions-core";
+import { langKey, languageName } from "../captions/languages";
+import { fixAskWords, languageOfWord, rewriteAsk, targetLanguageIn } from "./captions/rewrite-ask-core";
 import { anyDayAsk, keepTimeAsk, normalizeAsk, onlyConflictsAsk, parseFrequency, scheduleQuestion, wantsRedistribute, type Frequency } from "./schedule-core";
 
 export const ACTIONS = [
@@ -28,6 +30,8 @@ export const ACTIONS = [
   "unschedule",
   "retry_failed",
   "generate_captions",
+  /** R1628: the captions the matching posts already have, in another language or style ("change scheduled captions to Tenglish"). */
+  "rewrite_captions",
   /** R1568: the best-performing post, prepared as a draft for a platform it has not gone to. */
   "repurpose_best",
   /** R1595: new hashtags written for the matching posts (none typed); lib/agent/bulk.ts writes them per destination. */
@@ -38,7 +42,7 @@ export const ACTIONS = [
   "check_schedule",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
-export const CONTROLS = ["approve", "reject", "cancel", "continue", "retry", "undo", "show_changes"] as const;
+export const CONTROLS = ["approve", "reject", "cancel", "continue", "retry", "undo", "show_changes", "grant_access", "recheck", "explain"] as const;
 export type Control = (typeof CONTROLS)[number];
 export const POST_STATUSES = ["scheduled", "draft", "published", "failed"] as const;
 export type StatusFilter = (typeof POST_STATUSES)[number];
@@ -86,6 +90,12 @@ export type Entities = {
   language?: CaptionLanguage | null;
   /** R1602: captions in these languages, one version each, combined per platform ("Telugu and English captions"); "video" = the video's own. */
   languages?: string[] | null;
+  /** R1628: the language rewrite_captions writes in, as a caption-version key ("te-Latn"); null = keep each caption's own. */
+  into?: string | null;
+  /** R1628: how the rewritten captions should read ("funnier", "shorter"), in the creator's words. */
+  style?: string | null;
+  /** R1628: hashtags were asked for along with the rewrite; otherwise they are left as they are. */
+  withTags?: boolean;
 };
 
 export const EMPTY: Entities = {
@@ -116,6 +126,9 @@ export const EMPTY: Entities = {
   brief: null,
   language: null,
   languages: null,
+  into: null,
+  style: null,
+  withTags: false,
 };
 
 /**
@@ -501,6 +514,19 @@ export function parseTurn(text: string, o: DateOpts): Turn {
   const rest = negated ? raw.replace(/^(?:no|nope|nah|not that|not those posts|not those|wrong|actually|i meant|i mean|sorry)\b[,.:;!]?\s*/i, "") : raw;
   const rs = rest.toLowerCase();
 
+  /* ---- R1628: the captions there are, in another language or style. First: "change ... to Tenglish" is no move, no list and no new content. ---- */
+  const re = languagesIn(fixAskWords(rs)) ? null : rewriteAsk(rest);
+  if (re) {
+    const ps = partsIn(rs);
+    const sc = scopeOf(fixAskWords(rest).replace(PART_WORDS, " ").replace(VIDEO_NOTE, " "), o);
+    delete sc.missingCaption;
+    // "All schedule captions": the calendar's posts, however the word was typed.
+    if (!sc.statuses && /\bschedule captions?\b/.test(fixAskWords(rs))) sc.statuses = ["scheduled"];
+    if (!sc.range && /\b(?:all|every|each)\b(?! (?:accounts?|platforms?|profiles?)\b)/.test(rs)) sc.allDates = true;
+    const note = VIDEO_NOTE.exec(raw)?.[1]?.trim() ?? null;
+    return { kind: "request", action: "rewrite_captions", entities: { ...sc, ...(ps.length ? { query: partsQuery(ps) } : {}), into: re.into, style: re.style, withTags: re.withTags, ...(note ? { note: note.slice(0, NOTE_MAX) } : {}) }, refs };
+  }
+
   /* ---- R1568: the best post as a draft somewhere else. Before the "new content" rule: "prepare a draft" is a create verb. ---- */
   // "Write a post about my best video tips" is new content: a post ABOUT something is never this.
   if (!negated && BEST.test(rs) && REUSE.test(rs) && !/\b(?:about|explaining|on how|on why)\b/.test(rs)) {
@@ -716,17 +742,22 @@ export const IntentModel = z.object({
   /** R1588: how often, in the creator's words ("one per day", "every other day", "weekdays only"). */
   rhythmWords: words(80),
   onlyConflicts: z.boolean().nullish().transform((v) => !!v),
+  /** R1628: the language captions should be rewritten in, by name ("Tenglish"), and how they should read. */
+  language: words(40),
+  style: words(200),
+  withTags: z.boolean().nullish().transform((v) => !!v),
 });
 export type IntentModelOut = z.output<typeof IntentModel>;
 
 export const INTENT_SYSTEM = `You read ONE message a creator typed to the Outlly agent and say what it asks for, as JSON only.
 Outlly keeps posts (drafts, scheduled, published, failed) with captions, hashtags, titles and scheduled times.
-Return: {"kind":"request"|"control"|"followup"|"other","action":...,"control":...,"text":...,"find":...,"hashtags":[...],"title":...,"statuses":[...],"platforms":[...],"dateWords":...,"allDates":bool,"moveToDayWords":...,"moveToTimeWords":...,"limit":n,"missingCaption":bool,"sameTextAsBefore":bool,"remainingPosts":bool,"batch":...,"search":...,"rhythmWords":...,"onlyConflicts":bool}
+Return: {"kind":"request"|"control"|"followup"|"other","action":...,"control":...,"text":...,"find":...,"hashtags":[...],"title":...,"statuses":[...],"platforms":[...],"dateWords":...,"allDates":bool,"moveToDayWords":...,"moveToTimeWords":...,"limit":n,"missingCaption":bool,"sameTextAsBefore":bool,"remainingPosts":bool,"batch":...,"search":...,"rhythmWords":...,"onlyConflicts":bool,"language":...,"style":...,"withTags":bool}
 kind "request": work on EXISTING posts. action is one of: ${ACTIONS.join(", ")}.
 kind "control": the message only steers the task in progress. control is one of: ${CONTROLS.join(", ")}.
 kind "followup": a short answer that narrows or corrects the task in progress (a date, a platform, a count, a time, the text).
 kind "other": anything else (making new content, analytics, comments, questions). Use it whenever unsure.
 Rules:
+- rewrite_captions turns the captions posts already have into another language or style ("change captions to Tenglish", "make the captions funnier"). language is the language name; style is the creator's own words; withTags is true only when they ask for the hashtags too.
 - Adding, removing or replacing words in captions of existing posts is a request, never new content.
 - text is the exact text to add or remove, or the replacement; find is the text being replaced. Copy them character for character.
 - dateWords are the creator's own date words for WHICH posts ("this week", "tomorrow"). Never write a date or a time yourself.
@@ -769,6 +800,13 @@ export function turnFromModel(m: IntentModelOut, o: DateOpts): Turn {
     if (f) patch.frequency = f;
   }
   if (m.onlyConflicts) patch.onlyConflicts = true;
+  if (m.action === "rewrite_captions") {
+    const code = m.language ? langKey(m.language) : "";
+    const into = m.language ? (targetLanguageIn(m.language) ?? languageOfWord(m.language) ?? (code && languageName(code) !== code ? code : null)) : null;
+    if (into) patch.into = into;
+    if (m.style) patch.style = m.style;
+    if (m.withTags) patch.withTags = true;
+  }
   if ((m.action === "redistribute" || m.action === "check_schedule") && m.kind === "request") {
     patch.statuses = ["scheduled"];
     if (!patch.range) patch.allDates = true;

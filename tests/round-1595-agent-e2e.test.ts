@@ -109,10 +109,10 @@ describe("R1595 E2E: retrieval", () => {
     expect(new Set(rows.map((r) => r.targetId)).size).toBe(rows.length);
   });
 
-  test("2. @brightpixel_studio: not selected + grant_access; after the grant, 45 rows over two pages", async () => {
+  test("2. @brightpixel_studio: not allowed for the agent + grant_access; after the grant, 45 rows over two pages", async () => {
     const before = await resolver.resolveAccountsFor(await whoOf(S.u1.id), [{ kind: "handle", text: "@brightpixel_studio" }]);
     const hit = before.accounts.find((a) => a.id === S.acc.curious.id) ?? before.restricted?.find((a) => a.id === S.acc.curious.id);
-    expect(hit?.state).toBe("not_selected");
+    expect(hit?.state).toBe("agent_denied");
     expect(hit?.action).toBe("grant_access");
     expect(resolverCore.readyIds(before)).not.toContain(S.acc.curious.id);
     await grant(S.u1.id, [...S.granted, S.acc.curious.id]);
@@ -137,7 +137,7 @@ describe("R1595 E2E: retrieval", () => {
     const res = await resolver.resolveAccountsFor(await whoOf(S.u1.id), [{ kind: "handle", text: "brightpixl_studio" }]);
     const hit = [...res.accounts, ...(res.restricted ?? []), ...(res.candidates ?? [])].find((a) => a.id === S.acc.curious.id);
     expect(hit).toBeDefined();
-    expect(hit?.state).toBe("not_selected");
+    expect(hit?.state).toBe("agent_denied");
     const rows = await resolver.accountRows({ ownerId: S.u1.id, scope: null });
     const routed = await router.routeTurn({ text: "Give me scheduled posts for brightpixl_studio", ctx: { open: null, lastOp: null, lastList: null }, state: null, rows, o: { tz: "UTC", now: new Date() }, ownerId: S.u1.id, mayUseModel: async () => true });
     expect(routed.plan?.objective).toBe("retrieve_scheduled");
@@ -311,7 +311,7 @@ describe("R1595 E2E: through engine.sendMessage (router v2)", () => {
   };
   const u1 = () => ({ id: S.u1.id, role: "owner", scope: null, actor: null, timezone: "UTC" });
 
-  test("3b. three turns narrow one retrieval: Instagram, then a typo'd handle; held with a grant chip; no run, no step", async () => {
+  test("3b. three turns narrow one retrieval: Instagram, then a typo'd handle; held on a card that asks for access; no run, no step", async () => {
     const t1 = await send(u1(), null, "Give me the scheduled posts");
     const conv = await convOf(t1.message.id);
     expect(t1.task?.action).toBe("list");
@@ -321,12 +321,14 @@ describe("R1595 E2E: through engine.sendMessage (router v2)", () => {
     expect(t2.task?.cards?.scheduled?.rows.every((r) => r.platform === "instagram")).toBe(true);
     expect(t2.task?.cards?.scheduled?.total).toBe(14);
     const t3 = await send(u1(), conv, "On brightpixl_studio");
-    expect(t3.task ?? null).toBeNull();
-    expect(t3.reply?.data?.accounts).toEqual([expect.objectContaining({ id: S.acc.curious.id, state: "not_selected", action: "grant_access", matchedFrom: "brightpixl_studio" })]);
+    // R1628: the list itself waits for the yes, on its own card.
+    expect(t3.task).toMatchObject({ action: "list", status: "needs_permission", access: { op: "read", accounts: [{ id: S.acc.curious.id, state: "agent_denied" }] } });
+    expect(t3.reply?.data?.accounts).toEqual([expect.objectContaining({ id: S.acc.curious.id, state: "agent_denied", action: "grant_access", matchedFrom: "brightpixl_studio" })]);
     const st = (await stateOf(conv))!;
     expect(st.objective).toBe("retrieve_scheduled");
     expect(st.platforms).toEqual(["instagram"]);
-    expect(st.accountRefs).toEqual([{ kind: "handle", text: "brightpixl_studio" }]);
+    // R1628: a held request keeps the account's real name, as one that runs already did (applyResolution).
+    expect(st.accountRefs).toEqual([{ kind: "handle", text: "brightpixel_studio" }]);
     expect(st.turn).toBe(3);
     expect(await db.agentRun.count({ where: { ownerId: S.u1.id } })).toBe(0);
     expect(await db.agentStep.count({ where: { ownerId: S.u1.id } })).toBe(0);

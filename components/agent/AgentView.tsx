@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { keyboardNow, useKeyboardOpen } from "@/lib/use-mobile-keyboard";
 import { agentApi, CARD, errText, SMALL_BTN, StatusText } from "./bits";
 import { agentStatus, isLocked, newClientKey, POLL_MS, quickActions, runOf, shouldPoll, shownRun, stoppable, unwrap } from "./agent-core";
-import { isTaskLive, mergeTask, stopText } from "./task-card-core";
+import { isTaskMoving, mergeTask, stopText } from "./task-card-core";
 import { AgentControlBar } from "./AgentControlBar";
 import { AgentHeader, HEAD_BTN } from "./AgentHeader";
 import { AgentLocked } from "./AgentLocked";
@@ -541,7 +541,7 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
   // R1565: the task card's own buttons and its progress reads. The lists beside it read again once it stops moving.
   const onTask = (t: TaskView) => {
     setConv((c) => (c && c.id === t.conversationId ? { ...c, tasks: mergeTask(c.tasks, t) } : c));
-    if (!isTaskLive(t.status)) void refresh();
+    if (!isTaskMoving(t)) void refresh();
   };
 
   // A quick answer (a date range, an account, a card's button) is a chat message like any other, in the chat on screen.

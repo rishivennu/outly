@@ -3,6 +3,7 @@ import { db } from "../db";
 import { storedTotals } from "./stored";
 import { cached } from "../cache";
 import { onPostRead } from "../milestones/engine";
+import { keepPostRead } from "../live-counts/keep";
 import { isPlatform, PLATFORM_META, type Platform } from "../domain";
 import { liveAccount } from "../live/account";
 import { asPublisherError, httpFailure, PublisherError } from "../social/types";
@@ -384,10 +385,13 @@ export async function snapshotTarget(r: TargetInsights, opts: { always?: boolean
   if (r.status !== "live") return;
   // 1140: saves ride along. Only Instagram reports them, so everywhere else the delta stays 0.
   const keys = ["views", "likes", "comments", "shares", "saves"] as const;
+  // R1629: the answer itself, missing and lowered numbers included, for Outlly Live.
+  const kept = await keepPostRead(r);
   if (!keys.some((k) => r.metrics[k] !== undefined)) return;
   const last = await db.targetMetric.findFirst({ where: { targetId: r.targetId }, orderBy: { capturedAt: "desc" }, select: { capturedAt: true } });
   // R1432: `always` for a billed X read: numbers that were just paid for are never dropped by that rule.
-  if (last && !opts.always && Date.now() - last.capturedAt.getTime() < SNAPSHOT_EVERY_MS) return;
+  // R1629: nor is a read that passed a milestone step, or it would be told at the next row, minutes late.
+  if (last && !opts.always && !kept.step && Date.now() - last.capturedAt.getTime() < SNAPSHOT_EVERY_MS) return;
   const sum = { _sum: await storedTotals(r.targetId) };
   const delta = Object.fromEntries(keys.map((k) => [k, Math.round((r.metrics[k] ?? 0) - (sum._sum[k] ?? 0))])) as Record<(typeof keys)[number], number>;
   // Metrics this answer didn't include stay as they are rather than dropping to zero.

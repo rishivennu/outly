@@ -16,6 +16,6 @@ export async function accountRows(who: Pick<Who, "ownerId" | "scope">): Promise<
   });
 }
 
-export async function resolveAccountsFor(who: Pick<Who, "ownerId" | "scope" | "settings" | "pick">, refs: AccountRef[], rows?: AccountRow[]): Promise<Resolution> {
-  return resolveRefs(rows ?? (await accountRows(who)), refs, { limits: who.settings.permissions, pick: who.pick ?? null });
+export async function resolveAccountsFor(who: Pick<Who, "ownerId" | "scope" | "settings" | "pick" | "op" | "once">, refs: AccountRef[], rows?: AccountRow[]): Promise<Resolution> {
+  return resolveRefs(rows ?? (await accountRows(who)), refs, { limits: who.settings.permissions, pick: who.pick ?? null, op: who.op, once: who.once });
 }

@@ -9,7 +9,7 @@ import { PLATFORMS } from "@/lib/domain";
 import type { RunStatus } from "@/lib/agent/types";
 import type { AccessView, AccountCapsView, Capability, MessageView, RunListItem, RunView, TaskView } from "@/lib/agent/views";
 import { platformName, RUN_TONE, type QuickAction, type Tone } from "./agent-core";
-import { cardKind, progressOf, taskTone, type CardKind } from "./task-card-core";
+import { cardKind, progressOf, taskTone, writingOf, type CardKind } from "./task-card-core";
 
 /* ------------------------------------------------------------------ layout */
 
@@ -40,8 +40,8 @@ export function readPanels(raw: string | null | undefined): PanelPrefs {
   return { history: true, side: true };
 }
 
-type TaskLite = Pick<TaskView, "status" | "operation" | "list" | "replies" | "error"> & Partial<Pick<TaskView, "outcome" | "note">>;
-const EXECUTING: CardKind[] = ["preview", "confirm", "progress", "paused"];
+type TaskLite = Pick<TaskView, "status" | "operation" | "list" | "replies" | "error"> & Partial<Pick<TaskView, "outcome" | "note" | "access">>;
+const EXECUTING: CardKind[] = ["access", "writing", "preview", "confirm", "progress", "paused"];
 
 /** Work the right panel is for: a task that is running, a change waiting for a yes or held, an approval waiting. */
 export function workActive(o: { run: Pick<RunView, "status"> | null; tasks?: TaskLite[] | null; pending: number }): boolean {
@@ -84,7 +84,7 @@ export type CardShape = "full" | "fold" | "sheet";
  */
 export function taskShape(layout: Layout, kind: CardKind | null): CardShape | null {
   if (!kind) return null;
-  if (layout !== "phone" || kind === "ask" || kind === "note" || kind === "confirm" || kind === "outcome") return "full";
+  if (layout !== "phone" || kind === "ask" || kind === "note" || kind === "confirm" || kind === "outcome" || kind === "access" || kind === "writing") return "full";
   return kind === "preview" ? "sheet" : "fold";
 }
 
@@ -98,14 +98,19 @@ export type CardSummary = { tone: Tone; label: string; line: string };
 const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 
 /** The one line of a folded task card: the server's status word and what the card holds. */
-export function taskSummary(t: Pick<TaskView, "status" | "statusLabel" | "operation" | "list" | "replies" | "error" | "scope"> & Partial<Pick<TaskView, "outcome" | "note">>): CardSummary {
+export function taskSummary(t: Pick<TaskView, "status" | "statusLabel" | "operation" | "list" | "replies" | "error" | "scope"> & Partial<Pick<TaskView, "outcome" | "note" | "access">>): CardSummary {
   const base = { tone: taskTone(t.status), label: t.statusLabel };
   const kind = cardKind(t);
   const op = t.operation;
   if (kind === "list" && t.list) return { ...base, line: plural(t.list.total, "post", "posts") };
   if (kind === "confirm") return { ...base, line: t.note ?? "" };
   if (kind === "outcome") return { ...base, line: t.outcome ?? "" };
+  if (kind === "access") return { ...base, line: t.access?.what ?? "" };
   if (!op) return { ...base, line: t.scope ?? "" };
+  if (kind === "writing") {
+    const w = writingOf(op.counts);
+    return { tone: "busy", label: "Writing captions", line: w ? `${w.done} of ${w.total} posts ready` : op.what };
+  }
   if (kind === "progress" || kind === "paused") {
     const bar = progressOf(op.counts);
     return { ...base, line: bar ? `${bar.done} of ${bar.total} changes done` : op.what };
@@ -125,7 +130,7 @@ export function runSummary(r: Pick<RunListItem, "status" | "stepsDone" | "stepsT
 /* ------------------------------------------------------------------ the active task */
 
 export type ActiveWork = { kind: "task" | "run"; id: string; tone: Tone; label: string; line: string | null; needsYou: boolean };
-type ActiveTask = Pick<TaskView, "id" | "status" | "statusLabel" | "operation" | "list" | "replies" | "error" | "question"> & Partial<Pick<TaskView, "outcome" | "note">>;
+type ActiveTask = Pick<TaskView, "id" | "status" | "statusLabel" | "operation" | "list" | "replies" | "error" | "question"> & Partial<Pick<TaskView, "outcome" | "note" | "access">>;
 
 /**
  * What this chat is in the middle of, for the line above the composer: the newest task that is asking, waiting for
@@ -140,6 +145,11 @@ export function activeWork(o: { run: Pick<RunView, "id" | "status" | "conversati
     if (kind === "ask") return { ...base, label: "Waiting for your answer", line: t.question, needsYou: true };
     // R1575: a preview held for access or a decision says so, the same words as its card ("Needs permission").
     if (kind === "preview") return { ...base, label: t.status === "needs_permission" || t.status === "needs_attention" ? t.statusLabel : "Waiting for your approval", line: t.operation?.what ?? null, needsYou: true };
+    if (kind === "access") return { ...base, label: t.statusLabel, line: t.access?.what ?? null, needsYou: true };
+    if (kind === "writing") {
+      const w = t.operation ? writingOf(t.operation.counts) : null;
+      return { ...base, tone: "busy", label: "Writing captions", line: w ? `${w.done} of ${w.total} posts ready` : null, needsYou: false };
+    }
     if (kind === "confirm") return { ...base, label: "Waiting for your approval", line: t.note ?? null, needsYou: true };
     if (kind === "paused") return { ...base, label: t.statusLabel, line: "Turn the agent back on, then continue.", needsYou: true };
     if (kind === "progress") {
@@ -159,7 +169,7 @@ export function stoppableTask<T extends TaskLite>(tasks: T[] | null | undefined)
   const list = tasks ?? [];
   for (let i = list.length - 1; i >= 0; i--) {
     const k = cardKind(list[i]!);
-    if (k === "progress" || k === "paused") return list[i]!;
+    if (k === "progress" || k === "paused" || k === "writing") return list[i]!;
   }
   return null;
 }

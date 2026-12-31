@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { json, route } from "@/lib/http";
 import { LANG_RE } from "@/lib/captions/languages";
-import { PLAN_MODES } from "@/lib/captions/multilingual-core";
+import { PLAN_MODES, planNeedsLanguage } from "@/lib/captions/multilingual-core";
 import { postCaptions } from "@/lib/captions/post-captions";
 
 export const runtime = "nodejs";
@@ -21,7 +21,7 @@ const schema = z
     /** R1607: Combine with AI (one mixed caption from the versions). */
     merge: z.boolean().optional(),
   })
-  .refine((b) => b.plan?.mode !== "custom" || !!b.plan.custom, { message: "Pick the language for Custom.", path: ["plan", "custom"] });
+  .refine((b) => !planNeedsLanguage(b.plan?.mode) || !!b.plan?.custom, { message: "Pick the language first.", path: ["plan", "custom"] });
 
 /**
  * R1602: captions in the post's languages for a post already made, a scheduled one included (lib/captions/post-captions).

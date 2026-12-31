@@ -38,7 +38,9 @@ export function RowLanguage(props: {
   const spoken = s.state === "ok" ? s.spoken : "";
   const current = rowPlan(ml, plan);
 
-  const apply = async (pick: string, next: CaptionPlan) => {
+  /** R1628: words changed by hand are what gets written in the new language, never thrown away for the older ones. */
+  const hand = props.keepCopy ? props.places.map((p) => props.copy?.[p]?.caption?.trim() ?? "").find(Boolean) ?? "" : "";
+  const apply = async (pick: string, next: CaptionPlan, words = false) => {
     ctl.current?.abort();
     const c = new AbortController();
     ctl.current = c;
@@ -46,12 +48,12 @@ export function RowLanguage(props: {
     setWhy("");
     try {
       const out = await rowVersions(
-        { pick, plan: next, story: props.story, seen: props.seen, ml, places: props.places, copy: props.copy },
+        { pick, plan: next, story: (words && hand) || props.story, seen: props.seen, ml, places: props.places, copy: props.copy },
         { post: (url, body, signal) => api(url, { method: "POST", json: body, signal, upsell: false }) },
         c.signal,
       );
       if (c.signal.aborted) return;
-      props.onChange(out.ml, props.keepCopy ? props.copy : out.copy);
+      props.onChange(out.ml, props.keepCopy && !words ? props.copy : out.copy);
       setState("idle");
       setOpen(false);
     } catch (e) {
@@ -70,10 +72,11 @@ export function RowLanguage(props: {
   };
   const pickPlan = (id: string) => {
     const x = rowPlanChoices(spoken).find((c) => c.id === id);
-    if (x) void apply(ml?.pick || spoken, x.plan);
+    if (x) void apply(ml?.pick || spoken, x.plan, true);
   };
 
   const writing = state === "writing";
+  const lost = s.state === "ok" && state === "idle" ? s.missing : [];
   const asking = s.state === "ask";
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs" data-testid={`row-language-${n}`}>
@@ -114,6 +117,14 @@ export function RowLanguage(props: {
       {writing && (
         <span role="status" className="inline-flex items-center gap-1 text-muted-foreground">
           <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> Writing
+        </span>
+      )}
+      {lost.length > 0 && (
+        <span role="status" className="inline-flex flex-wrap items-center gap-1 text-warning-ink">
+          {lost.map((l) => languageName(l)).join(" + ")} not written yet
+          <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3" aria-label={`Write ${lost.map((l) => languageName(l)).join(" and ")} for video ${n}`} onClick={() => void apply(ml?.pick || spoken, current)}>
+            Write it now
+          </Button>
         </span>
       )}
       {state === "failed" && (

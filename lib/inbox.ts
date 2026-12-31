@@ -172,11 +172,11 @@ export async function connectedStandIn(acct: SocialAccount | null, platform: str
 }
 
 /** Every published destination that still has a connected account behind it (R1483: or a stand-in for it). */
-async function publishedTargets(userId: string, platform?: Platform, scope: Scope = null, only: string[] | null = null) {
+async function publishedTargets(userId: string, platform?: Platform, scope: Scope = null, only: string[] | null = null, /** R1629: just this post */ one: string | null = null) {
   const rows = await db.postTarget.findMany({
     // A post deleted from the platform has no comments left to read; a hidden (private) YouTube video still does.
     // 1037: a member limited to some accounts only sees destinations tied to one of theirs.
-    where: { post: { userId }, platformStatus: "published", platformPostId: { not: null }, OR: [{ removeMode: null }, { removeMode: { not: "deleted" } }], ...(platform ? { platform } : {}), ...(scope ? { socialAccountId: { in: scope } } : {}),
+    where: { ...(one ? { id: one } : {}), post: { userId }, platformStatus: "published", platformPostId: { not: null }, OR: [{ removeMode: null }, { removeMode: { not: "deleted" } }], ...(platform ? { platform } : {}), ...(scope ? { socialAccountId: { in: scope } } : {}),
       // R1624: a post left on a disconnected row may be read through one of the asked accounts (connectedStandIn).
       ...(only ? { AND: [{ OR: [{ socialAccountId: { in: only } }, { socialAccount: { status: { not: "connected" } } }] }] } : {}) },
     include: { socialAccount: true, post: { select: { id: true, title: true, hook: true, media: true } } },
@@ -324,6 +324,29 @@ export async function inbox(userId: string, platform?: Platform, scope: Scope = 
   for (const c of comments) if (!platforms.includes(c.platform)) platforms.push(c.platform);
   const { accounts, elsewhere } = await inboxAccounts(userId, scope, comments, errors, platforms, lost, fbOk);
   return { comments: applyModeration(comments, mod.marks), errors, targets: targets.length + own.threads, platforms, accounts, elsewhere };
+}
+
+/**
+ * R1629: the newest comments of one post, for its Outlly Live screen: the Inbox's own reader and its one-minute copy, so
+ * the two together ask the platform once. X is left out: it bills every comment it returns.
+ */
+export async function latestComments(userId: string, targetId: string, scope: Scope = null, take = 6): Promise<{ state: "ok" | "na" | "reconnect" | "delayed"; items: { id: string; name: string; text: string; at: number }[] }> {
+  const [{ targets, problems }, mod, fbOk] = await Promise.all([publishedTargets(userId, undefined, scope, null, targetId), loadModeration(userId), fbCommentsUsable(userId)]);
+  const l = targets[0];
+  if (!l) return { state: problems.some((p) => p.code === "NOT_CONNECTED" || p.code === "AUTH_EXPIRED") ? "reconnect" : problems.length ? "delayed" : "na", items: [] };
+  if (l.target.platform === "x" || !l.publisher.listComments || !fbReadable(l.target.platform, l.target.practice, fbOk)) return { state: "na", items: [] };
+  try {
+    const list = await cachedComments(l.target.id, () => l.publisher.listComments!({ platformPostId: l.target.platformPostId, practice: l.target.practice, held: mod.hiddenOn.has(l.target.accountId) }, l.account));
+    const items = [...list]
+      .filter((c) => !c.hidden)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, take)
+      .map((c) => ({ id: c.id, name: c.authorName, text: c.text.slice(0, 400), at: new Date(c.createdAt).getTime() }));
+    return { state: "ok", items };
+  } catch (e) {
+    const code = asPublisherError(e).code;
+    return { state: code === "AUTH_EXPIRED" ? "reconnect" : code === "FORBIDDEN" ? "na" : "delayed", items: [] };
+  }
 }
 
 /**

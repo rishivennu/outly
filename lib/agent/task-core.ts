@@ -11,6 +11,8 @@ import { parseTags } from "./caption-edit-core";
 import { timeLabel } from "./dates-core";
 import { frequencyLabel, mergeFrequency } from "./schedule-core";
 import { EMPTY, type Action, type Entities, type PrefKey, type Refs, type Turn } from "./intent-core";
+import { isCaptionLanguage } from "./captions/caption-language-core";
+import { languageOfWord, targetLanguageIn } from "./captions/rewrite-ask-core";
 import type { AgentPrefs } from "./types";
 import type { ScheduleSummary, ScheduleVerify } from "./views";
 import { previewSummaryText, type PreviewCounts } from "./outcome/empty-core";
@@ -42,16 +44,16 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   understanding: "Understanding request",
-  resolving: "Resolving context",
-  retrieving: "Retrieving records",
-  planning: "Preparing plan",
+  resolving: "Finding accounts",
+  retrieving: "Finding posts",
+  planning: "Generating changes",
   awaiting_clarification: "Waiting for your answer",
   awaiting_approval: "Waiting for approval",
-  needs_permission: "Needs permission",
+  needs_permission: "Waiting for permissions",
   needs_attention: "Needs attention",
   queued: "Queued",
-  executing: "Working",
-  verifying: "Verifying",
+  executing: "Applying changes",
+  verifying: "Verifying results",
   completed: "Completed",
   partial: "Partially completed",
   failed: "Failed",
@@ -61,18 +63,19 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
 };
 
 /** Still in play: a short follow-up belongs to a task in one of these. */
-export const OPEN_STATUSES: readonly TaskStatus[] = ["awaiting_clarification", "awaiting_approval", "needs_permission", "needs_attention", "queued", "executing", "verifying", "paused"];
+export const OPEN_STATUSES: readonly TaskStatus[] = ["planning", "awaiting_clarification", "awaiting_approval", "needs_permission", "needs_attention", "queued", "executing", "verifying", "paused"];
 /** R1574: a stored preview waits on the creator in these: a yes, access to grant, or a decision about some posts. */
 export const PREVIEW_STATUSES: readonly TaskStatus[] = ["awaiting_approval", "needs_permission", "needs_attention"];
 export const isPreviewStatus = (s: string): boolean => (PREVIEW_STATUSES as readonly string[]).includes(s);
 export const NEEDS_PERMISSION_TEXT = "Some of these posts are on accounts the agent doesn't have permission to manage, so there is nothing to approve yet. Press Review permissions on the card to allow it, or say cancel.";
+export const READY_TEXT = "The change is ready and waiting for you. Say yes to apply it, or cancel.";
 export const NEEDS_DECISION_TEXT = "The time you asked for has already passed on some posts' dates. Choose on the card: keep the original time, move to the next day, or pick another time.";
 export const isOpenStatus = (s: string): boolean => (OPEN_STATUSES as readonly string[]).includes(s);
 export const isTaskStatus = (s: string): s is TaskStatus => (TASK_STATUSES as readonly string[]).includes(s);
 
 export const CAPTION_ACTIONS: readonly Action[] = ["append_caption", "prepend_caption", "remove_caption", "replace_caption", "set_caption", "add_hashtags", "remove_hashtags", "set_title"];
 /** R1568: generate_captions writes AI captions into posts that have none; repurpose_best makes one new draft. Both are previewed and approved like any change. */
-export const WRITE_ACTIONS: readonly Action[] = [...CAPTION_ACTIONS, "reschedule", "unschedule", "retry_failed", "generate_captions", "repurpose_best", "redistribute", "generate_hashtags"];
+export const WRITE_ACTIONS: readonly Action[] = [...CAPTION_ACTIONS, "reschedule", "unschedule", "retry_failed", "generate_captions", "repurpose_best", "redistribute", "generate_hashtags", "rewrite_captions"];
 export const isWrite = (a: Action | null): boolean => !!a && WRITE_ACTIONS.includes(a);
 
 export type Risk = "read" | "reversible" | "high";
@@ -84,7 +87,7 @@ export function riskOf(action: Action, count = 0): Risk {
   return "reversible";
 }
 
-export type AskKey = "text" | "find" | "tags" | "title" | "to" | "ampm" | "scope";
+export type AskKey = "text" | "find" | "tags" | "title" | "to" | "ampm" | "scope" | "language";
 export type Ask = { key: AskKey; question: string; chips: string[] };
 
 const hasScope = (e: Entities) => !!(e.range || e.allDates || e.limit || e.batch || e.query || e.platforms?.length || e.accountNames?.length || e.fromOperationId || e.excludeOperationId || e.missingCaption);
@@ -101,6 +104,7 @@ export function missingOf(e: Entities): Ask | null {
   if (a === "replace_caption" && !e.text) return { key: "text", question: "What should I replace it with?", chips: [] };
   if (a === "set_caption" && !e.text) return { key: "text", question: "What should the new caption say?", chips: [] };
   if ((a === "add_hashtags" || a === "remove_hashtags") && !e.tags?.length) return { key: "tags", question: a === "add_hashtags" ? "Which hashtags should I add?" : "Which hashtags should I remove?", chips: [] };
+  if (a === "rewrite_captions" && !e.into && !e.style) return { key: "language", question: "Which language or style should I rewrite the captions in?", chips: ["Tenglish", "Telugu", "English", "Shorter"] };
   if (a === "set_title" && !e.title) return { key: "title", question: "What should the title be?", chips: [] };
   // R1588: a spread needs nothing more: one per day, from today, at the saved or each post's own time, unless said.
   if (a === "redistribute" && e.toTime?.ambiguous) {
@@ -118,7 +122,7 @@ export function missingOf(e: Entities): Ask | null {
   }
   // A change to "all scheduled posts" with nothing to narrow it is asked about first: it could be every post there is.
   // Writing captions is already narrowed to posts with none; the best post is one post, found by its numbers.
-  if (isWrite(a) && a !== "retry_failed" && a !== "generate_captions" && a !== "generate_hashtags" && a !== "repurpose_best" && a !== "redistribute" && !hasScope(e)) {
+  if (isWrite(a) && a !== "retry_failed" && a !== "generate_captions" && a !== "rewrite_captions" && a !== "generate_hashtags" && a !== "repurpose_best" && a !== "redistribute" && !hasScope(e)) {
     const all = e.statuses?.length === 1 && e.statuses[0] === "draft" ? "All drafts" : "All scheduled posts";
     return { key: "scope", question: "Which posts? Pick a date range, or say all of them.", chips: ["This week", "Next week", "Tomorrow", all] };
   }
@@ -137,6 +141,7 @@ export function statusesFor(e: Entities): NonNullable<Entities["statuses"]> {
     case "unschedule":
     case "redistribute":
     case "check_schedule":
+    case "rewrite_captions":
       return ["scheduled"];
     case "list":
       return ["scheduled", "draft", "published", "failed"];
@@ -212,7 +217,7 @@ export function spreadLabel(e: Entities, time: { h: number; min: number } | null
 
 /* ---------- merging a turn into what is known ---------- */
 
-export type OpenTask = { id: string; status: TaskStatus; entities: Entities; operationId: string | null };
+export type OpenTask = { id: string; status: TaskStatus; entities: Entities; operationId: string | null; /** R1628: it waits for access that was asked for on its card. */ access?: boolean };
 /** The latest operation of this conversation that changed something (or tried to). */
 export type LastOp = { id: string; entities: Entities; status: string; undoable: boolean; hasFailed: boolean; unfinished: boolean };
 export type TaskCtx = {
@@ -238,6 +243,12 @@ export type Decision =
   /** Ask the open question again, after these words. */
   | { do: "reask"; lead: string }
   | { do: "say"; text: string }
+  /** R1628: a typed yes to the access the task is waiting for (this task only). */
+  | { do: "grant" }
+  /** R1628: "check": run the waiting task again, or read the last change back. */
+  | { do: "recheck" }
+  /** R1628: why the last request did not go through. */
+  | { do: "explain" }
   /** R1568: remember, forget or show a saved preference. `value` null on remember = there was nothing to save. */
   | { do: "memory"; op: "remember" | "forget" | "show"; pref: PrefKey | null; value: string | null }
   /** Not about a task: the content planner takes the message. */
@@ -253,6 +264,13 @@ export function mergeEntities(base: Entities, patch: Partial<Entities>): Entitie
   if (patch.platforms && !patch.platforms.length) out.platforms = null;
   // R1602: a new single language ("Hindi") replaces an earlier pair ("Telugu and English").
   if (patch.language && patch.languages === undefined) out.languages = null;
+  // R1628: a language said while existing captions are being rewritten is the one to rewrite them in.
+  if (out.action === "rewrite_captions" && patch.language) {
+    out.into = patch.language === "video" ? null : patch.language === "te-en" ? "te" : patch.language;
+    if (patch.language === "te-en") out.style = "with everyday English words mixed in";
+    out.language = null;
+    out.languages = null;
+  }
   if (patch.range) out.allDates = false;
   else if (patch.allDates) out.range = null;
   return out;
@@ -344,6 +362,22 @@ export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
       }
       return { do: "start", ...withPrefs(typed, turn.refs, ctx.prefs) };
     }
+    if (turn.action === "rewrite_captions") {
+      const busy = open && (open.status === "awaiting_clarification" || open.status === "planning" || isPreviewStatus(open.status)) ? open : null;
+      const narrowed = !!(typed.range || typed.platforms?.length || typed.accountNames?.length || typed.batch || typed.query || typed.limit);
+      // "Change the captions to Telugu" with written captions on the card: those are the captions meant.
+      if (busy?.entities.action === "generate_captions" && isPreviewStatus(busy.status) && typed.into && isCaptionLanguage(typed.into) && !narrowed && !typed.statuses && !typed.allDates) return { do: "update", entities: mergeEntities(busy.entities, { language: typed.into }) };
+      // Said again, or with another language: the same posts and accounts, never a task started over.
+      if (busy?.entities.action === "rewrite_captions") {
+        const said: Partial<Entities> = { ...turn.entities };
+        if (!said.into) delete said.into;
+        if (!said.style) delete said.style;
+        if (!said.withTags) delete said.withTags;
+        if (typed.allDates && !narrowed) Object.assign(said, { platforms: null, accountNames: null, batch: null, query: null, limit: null });
+        return { do: "update", entities: mergeEntities(busy.entities, said) };
+      }
+      return { do: "start", entities: withRefs(typed, turn.refs, ctx, narrowed || typed.allDates || !!typed.statuses) };
+    }
     const typedScope = !!(typed.range || typed.allDates || typed.statuses || typed.limit || typed.batch || typed.query);
     return { do: "start", ...withPrefs(withRefs(typed, turn.refs, ctx, typedScope), turn.refs, ctx.prefs) };
   }
@@ -357,13 +391,15 @@ export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
     switch (turn.control) {
       case "approve":
         if (open?.status === "awaiting_approval") return { do: "approve" };
+        if (open?.status === "needs_permission" && open.access) return { do: "grant" };
         if (open?.status === "needs_permission") return { do: "say", text: NEEDS_PERMISSION_TEXT };
         if (open?.status === "needs_attention") return { do: "say", text: NEEDS_DECISION_TEXT };
         if (ask) return { do: "reask", lead: "I still need one thing before I can start." };
+        if (open?.status === "planning") return { do: "recheck" };
         if (open) return { do: "say", text: "That is already under way. I will tell you when it is done." };
         return { do: "pass" };
       case "reject":
-        if (open && isPreviewStatus(open.status)) return { do: "reject" };
+        if (open && (isPreviewStatus(open.status) || open.status === "planning")) return { do: "reject" };
         // "No" to something else while a question is open: back to the open objective.
         if (ask) return { do: "reask", lead: "No problem." };
         return { do: "pass" };
@@ -372,13 +408,16 @@ export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
         if (ctx.lastOp?.unfinished) return { do: "cancel" };
         return { do: "say", text: "Nothing is running right now, so there is nothing to cancel." };
       case "continue":
-        if (open?.status === "awaiting_approval") return { do: "say", text: "The change is ready and waiting for you. Say yes to apply it, or cancel." };
+        if (open?.status === "awaiting_approval") return { do: "say", text: READY_TEXT };
+        if (open?.status === "needs_permission" && open.access) return { do: "recheck" };
         if (open?.status === "needs_permission") return { do: "say", text: NEEDS_PERMISSION_TEXT };
         if (open?.status === "needs_attention") return { do: "say", text: NEEDS_DECISION_TEXT };
         if (ask) return { do: "reask", lead: "Happy to. I still need one thing." };
+        if (open?.status === "planning") return { do: "recheck" };
         if (open || ctx.lastOp?.unfinished) return { do: "continue" };
         return { do: "say", text: "There is no unfinished task to continue. Tell me what you'd like to do." };
       case "retry":
+        if (open?.status === "planning" || (open?.status === "needs_permission" && open.access) || (open?.status === "awaiting_approval" && open.entities.action === "rewrite_captions")) return { do: "recheck" };
         if (ctx.lastOp?.hasFailed || ctx.lastOp?.unfinished) return { do: "retry" };
         if (ask) return { do: "reask", lead: "Nothing has run yet." };
         if (ctx.lastOp) return { do: "say", text: "Nothing failed in the last change, so there is nothing to try again." };
@@ -390,6 +429,20 @@ export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
       case "show_changes":
         if (!ctx.lastOp) return { do: "say", text: "I haven't changed any posts in this chat yet." };
         return { do: "show_changes" };
+      case "grant_access":
+        if (open?.status === "needs_permission" && open.access) return { do: "grant" };
+        if (open?.status === "needs_permission") return { do: "say", text: NEEDS_PERMISSION_TEXT };
+        return { do: "say", text: "Nothing is waiting for access right now. Tell me what you'd like to change and I'll ask for the accounts it needs." };
+      case "recheck":
+        if (open?.status === "needs_permission" || open?.status === "planning") return { do: "recheck" };
+        if (open?.status === "awaiting_approval") return { do: "say", text: READY_TEXT };
+        if (open?.status === "needs_attention") return { do: "say", text: NEEDS_DECISION_TEXT };
+        if (ask) return { do: "reask", lead: "Nothing has run yet: I still need one thing." };
+        if (open) return { do: "say", text: "It is still running. I'll tell you when it is done." };
+        if (ctx.lastOp) return { do: "recheck" };
+        return { do: "pass" };
+      case "explain":
+        return { do: "explain" };
     }
   }
 
@@ -401,7 +454,7 @@ export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
     const moves = p.toDay !== undefined || p.toTime !== undefined;
     // R1588: "two per day instead", "weekdays only", "keep their times".
     const rhythm = p.frequency !== undefined || p.onlyConflicts !== undefined || p.keepTime !== undefined;
-    if (open && (open.status === "awaiting_clarification" || isPreviewStatus(open.status))) {
+    if (open && (open.status === "awaiting_clarification" || open.status === "planning" || isPreviewStatus(open.status))) {
       if (open.entities.action === "redistribute" && (moves || rhythm) && !(ask && (ask.key === "text" || ask.key === "find" || ask.key === "title"))) {
         // "At 10 PM", "make it 8 AM instead", "two per day": the same posts, a new plan.
         return { do: "update", entities: mergeEntities(open.entities, { ...p, ...(p.toTime ? { keepTime: false } : {}) }) };
@@ -447,6 +500,10 @@ export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
 
   // Not recognised by the rules or the model. While a question for text is open, the message IS the answer.
   if (ask && raw.trim() && raw.length <= 2000) {
+    if (ask.key === "language") {
+      const into = targetLanguageIn(raw) ?? raw.split(/\s+/).map(languageOfWord).find((c) => !!c) ?? null;
+      if (into || words <= 6) return { do: "update", entities: mergeEntities(open!.entities, into ? { into } : { style: unquote(raw).slice(0, 200) }) };
+    }
     if (ask.key === "text") return { do: "update", entities: mergeEntities(open!.entities, { text: unquote(raw) }) };
     if (ask.key === "find") return { do: "update", entities: mergeEntities(open!.entities, { find: unquote(raw) }) };
     if (ask.key === "title") return { do: "update", entities: mergeEntities(open!.entities, { title: unquote(raw) }) };
@@ -467,7 +524,7 @@ export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
 /** Did the selection or the change itself move? A task that was approved or previewed needs a fresh preview then. */
 export function materiallyChanged(a: Entities, b: Entities): boolean {
   const key = (e: Entities) =>
-    JSON.stringify([e.action, e.statuses, e.range?.from, e.range?.to, e.allDates, e.platforms, e.accountNames, e.batch, e.query, e.limit, e.missingCaption, e.format, e.excludeOperationId, e.fromOperationId, e.text, e.find, e.tags, e.title, e.toDay && [e.toDay.y, e.toDay.m, e.toDay.d], e.toTime && [e.toTime.h, e.toTime.min], e.frequency, e.onlyConflicts, e.keepTime, e.language ?? null, !!e.rewrite, e.note ?? null, e.languages ?? null]);
+    JSON.stringify([e.action, e.statuses, e.range?.from, e.range?.to, e.allDates, e.platforms, e.accountNames, e.batch, e.query, e.limit, e.missingCaption, e.format, e.excludeOperationId, e.fromOperationId, e.text, e.find, e.tags, e.title, e.toDay && [e.toDay.y, e.toDay.m, e.toDay.d], e.toTime && [e.toTime.h, e.toTime.min], e.frequency, e.onlyConflicts, e.keepTime, e.language ?? null, !!e.rewrite, e.note ?? null, e.languages ?? null, e.into ?? null, e.style ?? null, !!e.withTags]);
   return key(a) !== key(b);
 }
 

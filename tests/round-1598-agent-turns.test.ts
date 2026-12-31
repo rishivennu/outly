@@ -170,7 +170,7 @@ describe("R1598 live check 10:34 UTC", () => {
     const S = await seedR1598(db, encrypt, { analysed: true });
     await grant(S, [...S.allowed, S.acc.ytSeries.id]);
     const [, held, r] = await chat(S, ["show my drafts", "rewrite captions on cafetube_short", T4]);
-    expect(held!.text).toContain("isn't allowed to use it yet");
+    expect(held!.text).toContain("I need permission to edit captions on @cafetube_shorts");
     expect(r!.text).not.toMatch(/which account|couldn't find|cafetube_shorts/i);
     expect(r!.task?.action).toBe("generate_captions");
     expect(r!.text).toContain("I found 1 post");

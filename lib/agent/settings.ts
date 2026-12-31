@@ -72,6 +72,11 @@ export async function saveAgentSettings(ownerId: string, actorId: string, patch:
     // R1574: a list of only unknown ids would read as "every account" once emptied: it keeps the id no account has.
     next.permissions = { ...next.permissions, accounts: kept.length || !patch.permissions.accounts.length ? kept : [NO_ACCOUNT] };
   }
+  if (patch.permissions?.grants) {
+    const ids = Object.keys(patch.permissions.grants);
+    const owned = new Set((await db.socialAccount.findMany({ where: { userId: ownerId, id: { in: ids } }, select: { id: true } })).map((a) => a.id));
+    next.permissions = { ...next.permissions, grants: Object.fromEntries(Object.entries(patch.permissions.grants).filter(([id]) => owned.has(id)).map(([id, ops]) => [id, [...new Set(ops)]])) };
+  }
   if (patch.preferences?.accounts) {
     // R1568: a preferred account has to be one of the owner's own, like the permissions list above.
     const owned = await db.socialAccount.findMany({ where: { userId: ownerId, id: { in: next.preferences.accounts } }, select: { id: true } });

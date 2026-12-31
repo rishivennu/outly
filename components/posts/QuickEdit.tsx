@@ -5,10 +5,13 @@ import { AlertTriangle, Check, ExternalLink, Loader2, RotateCcw, Sparkles } from
 import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/field";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
+import { RewriteIn } from "@/components/shared/RewriteIn";
 import { useToast } from "@/components/shared/Toast";
 import { api, ApiError, offerUpgrade } from "@/lib/client/api";
 import { editCopyOf, genErrorText, NoFramesError, writeVideoCopy, type AdaptItem } from "@/lib/client/bulk-captions";
 import { mediaCaptionLimit } from "@/lib/client/checks";
+import { intoForm } from "@/lib/client/rewrite-form";
+import type { RewriteAnswer } from "@/lib/captions/rewrite-post";
 import { isLongForm } from "@/lib/ai/adapt-core";
 import { readFrames } from "@/components/create/frame";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
@@ -33,6 +36,9 @@ export function QuickEdit({ post, onSaved, onCancel, onDirty }: { post: PostView
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [writing, setWriting] = useState<Platform | null>(null);
+  const [rewriting, setRewriting] = useState(false);
+  /** R1628: the words before the last Rewrite, so Undo puts them back. */
+  const [wordsBefore, setWordsBefore] = useState<QuickRow[] | null>(null);
   const regenAbort = useRef<AbortController | null>(null);
   useEffect(() => () => regenAbort.current?.abort(), []);
 
@@ -71,6 +77,7 @@ export function QuickEdit({ post, onSaved, onCancel, onDirty }: { post: PostView
         json: { ...(titleChanged ? { title: title.trim().slice(0, 200) } : {}), ...(changes.length ? { targets: changes } : {}), baseUpdatedAt: base.stamp },
       });
       dirtyRef.current = false;
+      setWordsBefore(null);
       onSaved(r.post);
       toast("Changes saved.");
     } catch (e) {
@@ -148,6 +155,41 @@ export function QuickEdit({ post, onSaved, onCancel, onDirty }: { post: PostView
     }
   };
 
+  /**
+   * R1628: every caption here in one other language (Tenglish, Telugu, English...). It works on the words in the form,
+   * typed ones included, and only fills the form: nothing is saved until Save changes.
+   */
+  const rewriteIn = async (language: string) => {
+    const places = rows.filter((r) => r.body.trim()).map((r) => ({ platform: r.platform, text: r.body }));
+    if (!places.length) return setError("There is no caption to rewrite yet. Write a few words first, or use Regenerate.");
+    regenAbort.current?.abort();
+    const ctrl = new AbortController();
+    regenAbort.current = ctrl;
+    setWriting(null);
+    setRewriting(true);
+    setError(null);
+    const was = rows;
+    try {
+      const a = await api<RewriteAnswer>("/api/captions/rewrite", { method: "POST", json: { action: "preview", postId: post.id, language, places }, signal: ctrl.signal, upsell: false });
+      if (ctrl.signal.aborted) return;
+      const out = intoForm(was, a);
+      if (out.changed) {
+        setRows(out.rows);
+        setWordsBefore(was);
+      }
+      if (out.say) setError(out.say);
+    } catch (e) {
+      if (ctrl.signal.aborted) return;
+      if (e instanceof ApiError && (e.status === 402 || e.status === 403)) offerUpgrade(e.message, "captions");
+      setError(e instanceof ApiError ? e.message : "Couldn't reach the AI. Your captions are unchanged. Try again.");
+    } finally {
+      if (regenAbort.current === ctrl) {
+        regenAbort.current = null;
+        setRewriting(false);
+      }
+    }
+  };
+
   return (
     <form
       className="space-y-5"
@@ -167,6 +209,19 @@ export function QuickEdit({ post, onSaved, onCancel, onDirty }: { post: PostView
         <Label htmlFor="qe-title">Post title</Label>
         <Input id="qe-title" className="mt-2" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder="Only you see this one" />
       </div>
+      <RewriteIn
+        busy={rewriting}
+        disabled={saving || !!writing}
+        onRewrite={(l) => void rewriteIn(l)}
+        onUndo={
+          wordsBefore
+            ? () => {
+                setRows(wordsBefore);
+                setWordsBefore(null);
+              }
+            : null
+        }
+      />
       {rows.map((r) => {
         const f = quickFields(r.platform);
         const name = PLATFORM_META[r.platform].name;
@@ -179,7 +234,7 @@ export function QuickEdit({ post, onSaved, onCancel, onDirty }: { post: PostView
             <div className="flex items-center gap-2">
               <PlatformOrb platform={r.platform} size={24} surface="dark" />
               <span className="min-w-0 flex-1 truncate text-sm font-semibold">{name}</span>
-              <Button type="button" variant="subtle" size="sm" className="min-h-11" onClick={() => void regenerate(r.platform)} disabled={!!writing || saving} aria-label={`Write the ${name} words again with AI`}>
+              <Button type="button" variant="subtle" size="sm" className="min-h-11" onClick={() => void regenerate(r.platform)} disabled={!!writing || rewriting || saving} aria-label={`Write the ${name} words again with AI`}>
                 {writing === r.platform ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />}
                 {writing === r.platform ? "Writing" : "Regenerate"}
               </Button>
@@ -204,6 +259,7 @@ export function QuickEdit({ post, onSaved, onCancel, onDirty }: { post: PostView
                 aria-describedby={`${id}-count`}
                 aria-invalid={c.over > 0 || undefined}
                 className="mt-1.5 min-h-[120px]"
+                aria-busy={rewriting || undefined}
                 value={r.body}
                 maxLength={5000}
                 onChange={(e) => set(r.platform, { body: e.target.value })}
@@ -233,7 +289,7 @@ export function QuickEdit({ post, onSaved, onCancel, onDirty }: { post: PostView
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" variant="lime" className="min-h-11" disabled={saving || !dirty || issues.length > 0}>
+        <Button type="submit" variant="lime" className="min-h-11" disabled={saving || rewriting || !dirty || issues.length > 0}>
           {saving ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Check className="h-4 w-4" aria-hidden />}
           {saving ? "Saving" : "Save changes"}
         </Button>

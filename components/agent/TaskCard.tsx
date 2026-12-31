@@ -18,12 +18,14 @@ import { cn } from "@/lib/utils";
 import { agentApi, CARD, errText, SectionTitle, SMALL_BTN, StatusText, When } from "./bits";
 import { platformName, TONE_DOT, unwrap } from "./agent-core";
 import { outsideScope, phasesOf, resultLine, scopeName, type Phase } from "./chat-core";
-import { approveMiss, approveView, blockedLine, canGrant, cardKind, cardsOf, resolutionView, type AccountChip, CHANGE_TABS, CHANGED_TEXT, changeStatus, clip, codeLabel, countRows, excerpt, fieldLabel, GRANT_LOCKED_TEXT, GRANT_OUTSIDE_TEXT, grantLabel, headerStatus, isPastRow, isTaskLive, isTimeField, missFor, missMoved, needsLine, noteParts, numbersLabel, isLocked, LOCKED_TEXT, pickedTime, PREVIEW_TABS, progressOf, reapproveText, restrictionReason, statusWord, stopText, TASK_MAX_MISSES, TASK_POLL_MS, undoLabel, zoneLine, type ApproveMiss, type ChangeTab } from "./task-card-core";
+import { approveMiss, approveView, blockedLine, canGrant, cardKind, cardsOf, resolutionView, type AccountChip, CHANGE_TABS, CHANGED_TEXT, changeStatus, clip, codeLabel, countRows, excerpt, fieldLabel, GRANT_LOCKED_TEXT, GRANT_OUTSIDE_TEXT, grantLabel, headerStatus, isPastRow, isRewrite, isTaskLive, isTaskMoving, isTimeField, missFor, missMoved, needsLine, noteParts, numbersLabel, isLocked, LOCKED_TEXT, pickedTime, pressedOn, PREVIEW_TABS, progressOf, reapproveText, restrictionReason, statusWord, stopText, TASK_MAX_MISSES, TASK_POLL_MS, undoLabel, writingOf, zoneLine, type ApproveMiss, type ChangeTab } from "./task-card-core";
 import { SchedulePlan, ScheduleAdjust, ScheduleVerified } from "./SchedulePlan";
 import { ScheduledList } from "./ScheduledList";
 import { CaptionSummary } from "./CaptionSummary";
 import { AccountActionChip } from "./AccountActionChip";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
+import { AccessCard, AccessSheet, type AccessAnswer } from "./AccessCard";
+import { CaptionReview } from "./CaptionReview";
 
 type Answer = { task: TaskView };
 /** R1574: a decision about posts whose requested time has passed. No postId = every such post in the change. */
@@ -68,10 +70,10 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
   const [miss, setMiss] = useState<ApproveMiss | null>(null);
   const kind = cardKind(task);
   const op = task.operation;
-  const on = op?.id ?? task.id;
+  const on = pressedOn(task);
   const shown = missFor(miss, on);
   const moved = missMoved(miss, on);
-  const live = isTaskLive(task.status);
+  const live = isTaskMoving(task);
   // A retry publishes, so it is the owner's or a manager's to start: anyone else sees the card without the button.
   const locked = isLocked(task, canDecide);
 
@@ -85,7 +87,7 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
         if (off) return;
         setMisses(0);
         // Calendar, Content and Home read again once, when the change has finished.
-        if (!isTaskLive(r.task.status)) announcePostsChanged();
+        if (isTaskLive(task.status) && !isTaskLive(r.task.status)) announcePostsChanged();
         onTask(r.task);
       } catch {
         if (!off) setMisses((n) => n + 1);
@@ -125,6 +127,8 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
       setBusy(null);
     }
   };
+
+  const answerAccess = async (a: AccessAnswer): Promise<boolean> => !!(await act(a.mode === "recheck" ? "recheck" : "grant", "/permissions", a));
 
   if (!kind) return null;
   const titleId = `agent-task-${task.id}`;
@@ -210,6 +214,66 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
       {clip(task.objective, 160)}
     </p>
   ) : null;
+
+  if (kind === "access" && task.access) {
+    return <AccessCard task={task} need={task.access} accounts={accounts} canDecide={canDecide} busy={busy} status={status} asked={asked} onAnswer={answerAccess} onCancel={() => void act("cancel", "/cancel", {}, "Cancelled. Nothing was changed.")} />;
+  }
+
+  if (kind === "writing" && op) {
+    const w = writingOf(op.counts);
+    return (
+      <section className={CARD} aria-labelledby={titleId} data-agent-writing>
+        <SectionTitle id={titleId} aside={status}>{op.what}</SectionTitle>
+        {asked}
+        {w && (
+          <div className="mt-4" aria-live="polite">
+            <div role="progressbar" aria-label="Captions written" aria-valuemin={0} aria-valuemax={w.total} aria-valuenow={w.done} className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+              <div className="h-full rounded-full lime-bg motion-safe:transition-[width] motion-safe:duration-300" style={{ width: `${w.pct}%` }} />
+            </div>
+            <p className="mt-2 text-[13px] tabular-nums text-muted-foreground">{w.done} of {w.total} posts ready</p>
+          </div>
+        )}
+        {misses >= TASK_MAX_MISSES && (
+          <p className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-destructive" role="alert">
+            Can't read the progress right now.
+            <button type="button" className={SMALL_BTN} onClick={() => setMisses(0)}>Check again</button>
+          </p>
+        )}
+        <div className="mt-4">
+          <button type="button" className={SMALL_BTN} disabled={busy !== null} onClick={() => void act("cancel", "/cancel", {}, "Cancelled. Nothing was changed.")}>
+            {busy === "cancel" ? "Cancelling…" : "Cancel"}
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  if (kind === "preview" && op && isRewrite(op)) {
+    return (
+      <>
+        <CaptionReview
+          task={task}
+          op={op}
+          busy={busy}
+          locked={locked ? LOCKED_TEXT : null}
+          lockedLabel={lockedLabel}
+          status={status}
+          asked={asked}
+          miss={shown}
+          missId={shown || moved ? missId : undefined}
+          missLine={<MissLine id={missId} miss={shown} moved={moved} />}
+          onLocked={unlock}
+          onApprove={() => void act("approve", "/approve", { rev: op.rev })}
+          onRetry={() => void act("retry", "/retry", {})}
+          onCancel={() => void act("cancel", "/cancel", {}, "Cancelled. Nothing was changed.")}
+          onAccess={task.access ? () => setPerms(true) : null}
+          onTask={(t) => (setMiss(null), onTask(t))}
+        />
+        {task.access && <AccessSheet need={task.access} open={perms} busy={busy === "grant"} canDecide={canDecide} onOpenChange={setPerms} onAnswer={async (a) => { if (await answerAccess(a)) setPerms(false); }} />}
+        {diag}
+      </>
+    );
+  }
 
   if (kind === "confirm") {
     return (
@@ -432,7 +496,7 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
       {blocked && (
         <div role="note" className="mt-3 rounded-2xl bg-warning/10 px-3 py-2 text-[13px] text-warning-ink [overflow-wrap:anywhere]" data-agent-blocked>
           <p>{blocked}</p>
-          {preview && restricted.length > 0 && (
+          {preview && (restricted.length > 0 || !!task.access) && (
             <button type="button" className={cn(SMALL_BTN, "mt-2")} disabled={busy !== null} onClick={() => setPerms(true)}>
               <ShieldCheck className="h-4 w-4" aria-hidden /> Review permissions
             </button>
@@ -560,7 +624,8 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
 
       {diag}
 
-      {preview && restricted.length > 0 && (
+      {preview && task.access && <AccessSheet need={task.access} open={perms} busy={busy === "grant"} canDecide={canDecide} onOpenChange={setPerms} onAnswer={async (a) => { if (await answerAccess(a)) setPerms(false); }} />}
+      {preview && !task.access && restricted.length > 0 && (
         <Sheet open={perms} onOpenChange={(o) => busy === null && setPerms(o)} title="Review permissions" description={blocked ?? undefined}>
           <ul className="grid grid-cols-1 gap-2" aria-label="What the agent can't manage yet" data-agent-restricted>
             {restricted.map((a) => (

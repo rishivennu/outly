@@ -33,6 +33,8 @@ import {
   mergeTags,
   nativeScript,
   parseDetection,
+  planNeedsLanguage,
+  planWith,
   readsAsEnglish,
   splitStory,
   strayTenglish,
@@ -586,7 +588,7 @@ export function parsePrefs(raw: string | null | undefined): CaptionPrefs {
   const v = readJson(raw);
   if (!isPlanMode(v.mode)) return { plan: DEFAULT_PLAN, saved: false };
   const custom = typeof v.custom === "string" && LANG_RE.test(v.custom) ? v.custom : "";
-  return { plan: v.mode === "custom" ? { mode: "custom", custom: custom || "en" } : { mode: v.mode }, saved: true };
+  return { plan: planWith(v.mode, custom), saved: true };
 }
 
 export async function readPrefs(userId: string): Promise<CaptionPrefs> {
@@ -599,8 +601,8 @@ export async function savePrefs(userId: string, patch: { mode?: CaptionPlan["mod
   const was = await readPrefs(userId);
   const mode = patch.mode ?? was.plan.mode;
   const custom = patch.custom ?? was.plan.custom ?? "";
-  if (mode === "custom" && !custom) throw new HttpError(400, "Pick the language for Custom.", "BAD_LANG");
-  const value = JSON.stringify(mode === "custom" ? { mode, custom } : { mode, ...(custom ? { custom } : {}) });
+  if (planNeedsLanguage(mode) && !custom) throw new HttpError(400, "Pick the language first.", "BAD_LANG");
+  const value = JSON.stringify(planNeedsLanguage(mode) ? { mode, custom } : { mode, ...(custom ? { custom } : {}) });
   await db.setting.upsert({ where: { key: prefsKey(userId) }, update: { value }, create: { key: prefsKey(userId), value } });
   return parsePrefs(value);
 }

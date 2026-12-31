@@ -46,7 +46,15 @@ export const APPROVAL_FILTER = ["pending", "approved", "rejected", "changes_requ
 
 /* R1565: the task card's buttons. */
 const platform = z.enum(PLATFORMS);
-export const TaskApproveBody = z.object({ confirmed: z.boolean().optional() });
+/** `rev` (R1628): the version of the preview on the screen, so a yes never covers words the person has not seen. */
+export const TaskApproveBody = z.object({ confirmed: z.boolean().optional(), rev: z.string().datetime().optional() });
+/** R1628: the answer to an access request. No body at all is the older "Allow agent to manage these accounts". */
+export const TaskAccessBody = z.object({ mode: z.enum(["once", "future", "recheck"]), accountIds: idList });
+/** R1628: one caption reworded, or one post left out (or taken back), before the yes. */
+export const TaskEditBody = z
+  .object({ rowId: id.optional(), postId: id.optional(), after: z.string().max(100_000).optional(), selected: z.boolean().optional() })
+  .refine((b) => !!b.rowId !== !!b.postId, { message: "Pick one caption or one post." })
+  .refine((b) => (b.after !== undefined ? !!b.rowId && b.selected === undefined : b.selected !== undefined), { message: "Nothing to change." });
 export const TaskUndoBody = z.object({ platforms: z.array(platform).max(PLATFORMS.length).optional() });
 /** R1574: a decision about posts whose requested time has passed. `at` only with "at"; no postId = every such post. */
 export const TaskDecideBody = z
@@ -57,6 +65,7 @@ export const TaskDecideBody = z
 export const CHANGE_FILTERS = ["all", "changed", "problems", "pending"] as const;
 export const ChangesQuery = z.object({
   filter: z.enum(CHANGE_FILTERS).optional(),
+  platform: z.enum(PLATFORMS).optional(),
   cursor: z.coerce.number().int().min(0).max(10_000_000).optional(),
   take: z.coerce.number().int().min(1).max(100).optional(),
 });

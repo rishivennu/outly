@@ -4,6 +4,7 @@
  */
 import type { z } from "zod";
 import type { Platform } from "../domain";
+import type { OpPerm } from "./operations-core";
 
 export const RUN_STATUSES = [
   "draft",
@@ -208,6 +209,8 @@ export type AgentPermissions = {
   editCaptions: boolean;
   /** R1574: may move posts to another time or take them off the schedule. Separate from publishing. */
   manageSchedules: boolean;
+  /** R1628: accounts outside `accounts` allowed for some kinds of change only (operations-core OpPerm), by account id. */
+  grants?: Record<string, OpPerm[]>;
 };
 
 export const DEFAULT_PERMISSIONS: AgentPermissions = {

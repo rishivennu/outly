@@ -32,6 +32,10 @@ export const OUTCOME_CODES = [
   "verification_pending",
   /** R1595: nothing to write from (no transcript, analysis or description), so nothing was guessed. */
   "cannot_analyze",
+  /** R1628: the writer gave nothing for this one yet (busy, or the AI allowance is used up); it can be tried again. */
+  "not_written",
+  /** R1628: a field the approved kind of change may never touch. */
+  "contract_violation",
 ] as const;
 export type OutcomeCode = (typeof OUTCOME_CODES)[number];
 export const isOutcomeCode = (s: unknown): s is OutcomeCode => typeof s === "string" && (OUTCOME_CODES as readonly string[]).includes(s);
@@ -50,6 +54,8 @@ export const OUTCOME_LABEL: Record<OutcomeCode, string> = {
   kept_original: "Kept as it was",
   verification_pending: "Still checking",
   cannot_analyze: "Nothing to write from",
+  not_written: "Couldn't be written",
+  contract_violation: "Not part of what you approved",
 };
 
 /** Codes that block a change until the creator does something (grant access, reconnect, pick a time). */
@@ -134,6 +140,7 @@ export function recoveryOf(reasons: readonly Reason[], o: { canUndo?: boolean; c
   if (has("blocked_account_auth")) out.push({ id: "reconnect", label: "Reconnect account" });
   if (has("past_time")) out.push({ id: "pick_time", label: "Choose a time" });
   if (o.canRetry || has("failed")) out.push({ id: "retry", label: "Retry failed" });
+  else if (has("not_written")) out.push({ id: "retry", label: "Try writing again" });
   if (o.canUndo) out.push({ id: "undo", label: "Undo" });
   return out;
 }
@@ -194,6 +201,12 @@ export function blockerText(o: { kind: string; finished: boolean; changed: numbe
         break;
       case "cannot_analyze":
         bits.push(`${r.posts === 1 ? "One post has" : `${r.posts} posts have`} nothing I can read (no transcript, video analysis or description), so I didn't guess. Add a few words about ${r.posts === 1 ? "it" : "them"} in the editor, or analyse the video first.`);
+        break;
+      case "not_written":
+        bits.push(`The new caption for ${r.posts === 1 ? "one post" : `${r.posts} posts`} couldn't be written, so ${r.posts === 1 ? "it keeps its" : "they keep their"} words. Press Try writing again on the card.`);
+        break;
+      case "contract_violation":
+        bits.push(`${r.posts === 1 ? "One post was" : `${r.posts} posts were`} left alone because the change would have touched something you didn't approve.`);
         break;
     }
   }

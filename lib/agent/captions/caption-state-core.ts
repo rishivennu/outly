@@ -49,7 +49,7 @@ export function seriesTagOf(text: string | null | undefined): string | null {
 }
 
 /** The caption without its series line, so "Part 1 of 10\n\nReal words" is judged by "Real words". */
-const withoutSeries = (text: string) =>
+export const withoutSeries = (text: string) =>
   text
     .split(/\r?\n/)
     .filter((l) => !SERIES_LINE.test(l))

@@ -226,6 +226,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   const redoNext = useRef<{ previous: string; reason: RedoReason | null } | null>(null);
   /** R1209 A1: where Outlly's caption goes when a watch lands (set each render, so it sees the box as it is). */
   const watched = useRef<(text: string, seen?: string) => void>(() => {});
+  const rewritten = useRef<(text: string) => void>(() => {});
   /** R1209 B: once Start over's delete has begun nothing saves or writes again, so the draft can't come back by itself. */
   const wiping = useRef(false);
   const submittedRef = useRef<string | null>(null);
@@ -532,6 +533,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     online: online !== false,
     toast,
     replaceStory: (text) => watched.current(text, metaRef.current.seen || undefined),
+    onRewritten: (text) => rewritten.current(text),
   });
   const mlRef = useRef(ml);
   mlRef.current = ml;
@@ -1330,6 +1332,14 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     setStoryMeta(r.meta);
     if (r.offer) setCaptionProposal({ text: r.meta.original, why: "A fresh caption from your video. Nothing changes until you accept it.", ask: "regenerate", from: story });
     else if (r.caption !== story) setStory(r.caption);
+  };
+  // R1628: the caption in another language, asked for by the creator: taken as it is, with the words before one tap away.
+  rewritten.current = (text) => {
+    const m = acceptRewrite(metaRef.current, story, text);
+    metaRef.current = m;
+    setStoryMeta(m);
+    setCaptionProposal(null);
+    setStory(text);
   };
   /** Who writes the caption. Both boxes are kept: the other mode's words come back as they were left. */
   const changeMode = (to: CaptionMode) => {

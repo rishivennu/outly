@@ -12,6 +12,7 @@ import { onFollowerRead } from "../milestones/engine";
 import { syncXNumbers, X_PASS_BUDGET_MS, type XSyncReport } from "../insights/x-numbers";
 import { markAccountAuth } from "../live/account";
 import { reliabilityOn } from "../reliability";
+import { FOLLOWERS_MS, isWatching, openPosts, waitWhileWatched } from "../live-counts/watch";
 
 /**
  * 1140: the background metric sync. Before this, a post's numbers were only ever stored when somebody
@@ -50,8 +51,8 @@ export const SYNC_FRESH_MS = 30 * 60_000;
  * Is this post due a read? `checked` is the newest of its last stored row and its last read (a read that found
  * nothing new writes no row, and without remembering it the same unchanged post was asked again every minute).
  */
-export const isDue = (checked: number, publishedAt: number, now: number, force = false, moved?: { lastRowAt: number; recentViews: number }) => {
-  const wait = moved ? nextReadAfter(publishedAt, now, moved) : staleAfter(publishedAt, now);
+export const isDue = (checked: number, publishedAt: number, now: number, force = false, moved?: { lastRowAt: number; recentViews: number }, /** R1629: read sooner because somebody has Outlly Live open */ most = Infinity) => {
+  const wait = Math.min(most, moved ? nextReadAfter(publishedAt, now, moved) : staleAfter(publishedAt, now));
   return now - checked >= (force ? Math.min(HOT_STALE_MS, wait) : wait);
 };
 /** Posts older than this stop being synced: their counts barely move and the quota is better spent. */
@@ -59,6 +60,8 @@ export const RECENT_DAYS = 45;
 export const TARGETS_PER_ACCOUNT = 6;
 export const TARGETS_PER_RUN = 24;
 export const ACCOUNTS_PER_RUN = 10;
+/** R1629: of those, how many places people watching Outlly Live may take from the ones that waited longest. */
+export const WATCHED_PER_RUN = 5;
 /** How long a rate-limited account is left alone (longer when the platform says so). */
 export const COOLDOWN_MS = 30 * 60_000;
 /**
@@ -108,6 +111,11 @@ type Pick_ = { id: string; userId: string; platform: string; accessToken: string
 
 /** Accounts worth asking about, least recently tried first, skipping anything in cooldown. */
 async function candidates(now: Date, accountIds?: string[]): Promise<Pick_[]> {
+  // R1629: accounts of somebody watching Outlly Live go first, for at most half the places.
+  const first = (list: Pick_[]) => {
+    const watched = list.filter((a) => isWatching(a.userId)).slice(0, WATCHED_PER_RUN);
+    return watched.length ? [...watched, ...list.filter((a) => !watched.includes(a))] : list;
+  };
   const rows = await db.socialAccount.findMany({
     where: { status: "connected", platform: { in: syncablePlatforms() }, ...(accountIds ? { id: { in: accountIds } } : {}) },
     select: {
@@ -120,7 +128,7 @@ async function candidates(now: Date, accountIds?: string[]): Promise<Pick_[]> {
       syncState: { select: { lastTriedAt: true, cooldownUntil: true, failCount: true, authFails: true } },
     },
   });
-  return rows
+  const waiting = rows
     .filter((a) => isPlatform(a.platform) && !isPracticeAccount(a))
     .filter((a) => !a.syncState?.cooldownUntil || a.syncState.cooldownUntil <= now)
     .map((a) => ({
@@ -132,13 +140,17 @@ async function candidates(now: Date, accountIds?: string[]): Promise<Pick_[]> {
       failCount: a.syncState?.failCount ?? 0,
       authFails: a.syncState?.authFails ?? 0,
     }))
-    .sort((a, b) => a.lastTriedAt - b.lastTriedAt)
-    .slice(0, ACCOUNTS_PER_RUN);
+    .sort((a, b) => a.lastTriedAt - b.lastTriedAt);
+  return first(waiting).slice(0, ACCOUNTS_PER_RUN);
 }
 
 /** The recently published destinations of one account whose stored numbers are stale, newest first. */
-async function dueTargets(accountId: string, now: Date, force = false) {
+async function dueTargets(a: Pick<Pick_, "id" | "userId">, now: Date, force = false) {
+  const accountId = a.id;
   const since = new Date(now.getTime() - RECENT_DAYS * 864e5);
+  // R1629: a post open on its Live screen is read however old it is, and before the others.
+  const open = new Set(openPosts(a.userId));
+  const watching = isWatching(a.userId);
   const rows = await db.postTarget.findMany({
     where: {
       // R1619: never a destination without an account (a removed one): it has nobody to ask and only logged refusals.
@@ -146,13 +158,19 @@ async function dueTargets(accountId: string, now: Date, force = false) {
       practice: false,
       platformStatus: "published",
       platformPostId: { not: null },
-      publishedAt: { gte: since },
       OR: [{ removeMode: null }, { removeMode: { not: "deleted" } }],
+      AND: [open.size ? { OR: [{ publishedAt: { gte: since } }, { id: { in: [...open] } }] } : { publishedAt: { gte: since } }],
     },
     include: { socialAccount: true },
     orderBy: { publishedAt: "desc" },
     take: 40,
   });
+  if (open.size) {
+    // Past the newest 40 it would never be in the list.
+    const far = [...open].filter((id) => !rows.some((r) => r.id === id));
+    if (far.length) rows.push(...(await db.postTarget.findMany({ where: { id: { in: far }, socialAccountId: accountId, practice: false, platformStatus: "published", platformPostId: { not: null }, OR: [{ removeMode: null }, { removeMode: { not: "deleted" } }] }, include: { socialAccount: true } })));
+    rows.sort((x, y) => +open.has(y.id) - +open.has(x.id));
+  }
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
   const [last, lately] = await Promise.all([
@@ -162,7 +180,7 @@ async function dueTargets(accountId: string, now: Date, force = false) {
   const run = new Map(lately.map((l) => [l.targetId, l._sum.views ?? 0]));
   const seen = new Map(last.map((l) => [l.targetId, l._max.capturedAt?.getTime() ?? 0]));
   const checked = (r: (typeof rows)[number]) => Math.max(seen.get(r.id) ?? 0, r.metricsCheckedAt?.getTime() ?? 0);
-  return rows.filter((r) => r.socialAccountId === accountId && r.socialAccount).filter((r) => isDue(checked(r), (r.publishedAt ?? now).getTime(), now.getTime(), force, { lastRowAt: seen.get(r.id) ?? 0, recentViews: run.get(r.id) ?? 0 })).slice(0, TARGETS_PER_ACCOUNT);
+  return rows.filter((r) => r.socialAccountId === accountId && r.socialAccount).filter((r) => isDue(checked(r), (r.publishedAt ?? now).getTime(), now.getTime(), force, { lastRowAt: seen.get(r.id) ?? 0, recentViews: run.get(r.id) ?? 0 }, waitWhileWatched({ watching, open: open.has(r.id), publishedAt: (r.publishedAt ?? now).getTime(), now: now.getTime() }))).slice(0, TARGETS_PER_ACCOUNT);
 }
 
 type SyncNote = {
@@ -198,6 +216,22 @@ async function writeDaySnapshot(a: Pick_, now: Date): Promise<boolean> {
   return true;
 }
 
+/**
+ * R1629: a follower count is read once a day (writeDaySnapshot). While somebody has Outlly Live open it is asked again
+ * every 20 minutes, one account a run, through the same account dashboard; that call keeps it (lib/live/index.ts).
+ */
+const followersAsked = new Map<string, number>();
+async function followersForWatcher(a: Pick_, now: Date): Promise<boolean> {
+  if (!isWatching(a.userId)) return false;
+  // Remembered here too, so an account that did not answer is not asked again at the next run.
+  if (now.getTime() - (followersAsked.get(a.id) ?? 0) < FOLLOWERS_MS) return false;
+  const last = await db.liveReading.findUnique({ where: { accountId: a.id }, select: { readAt: true } });
+  if (last && now.getTime() - last.readAt.getTime() < FOLLOWERS_MS) return false;
+  followersAsked.set(a.id, now.getTime());
+  await platformDashboard(a.userId, a.platform as Platform, { accountId: a.id, fresh: true });
+  return true;
+}
+
 /** `force` (a manual Refresh Data): read every recent post older than 30 minutes, not only the stale ones. */
 export async function syncMetrics(opts: { budgetMs?: number; now?: Date; accountIds?: string[]; force?: boolean } = {}): Promise<SyncReport> {
   const started = Date.now();
@@ -207,12 +241,13 @@ export async function syncMetrics(opts: { budgetMs?: number; now?: Date; account
   const left = () => budget - (Date.now() - started);
 
   const accts = await candidates(now, opts.accountIds);
+  let asked = false; // R1629: one follower count a run
   for (const a of accts) {
     if (left() <= 500 || r.targets >= TARGETS_PER_RUN) break;
     if (!(await credentialPlatformUsable(a.platform, a.userId))) continue; // R1426/R1427: switched off, skipped quietly
     r.accounts++;
     let listed = true;
-    const targets = await dueTargets(a.id, now, opts.force).catch(() => ((listed = false), []));
+    const targets = await dueTargets(a, now, opts.force).catch(() => ((listed = false), []));
     let ok = 0;
     let bad = 0;
     let tried = 0;
@@ -317,6 +352,7 @@ export async function syncMetrics(opts: { budgetMs?: number; now?: Date; account
       continue;
     }
     if (left() > 1_000 && (await writeDaySnapshot(a, now).catch(() => false))) r.snapshots++;
+    if (!asked && left() > 3_000) asked = await followersForWatcher(a, now).catch(() => true);
     await noteSync(a.id, {
       lastSyncAt: now,
       lastTriedAt: now,

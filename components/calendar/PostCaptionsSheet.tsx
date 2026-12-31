@@ -5,9 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/shared/Sheet";
 import { api } from "@/lib/client/api";
 import { languageName, VERSION_LANGUAGES } from "@/lib/captions/languages";
-import { PLAN_LABEL, PLAN_MODES, type PlanMode } from "@/lib/captions/multilingual-core";
+import { PLAN_LABEL, PLAN_MODES, planNeedsLanguage, planWith, type PlanMode } from "@/lib/captions/multilingual-core";
 import { PLATFORM_META } from "@/lib/domain";
-import { PLACE_STATUS, sheetBody, sheetError, toChange, type ApplyMode, type SheetAnswer, type SheetLanguages } from "@/lib/client/post-captions";
+import { lastLanguage, rememberLanguage } from "@/components/shared/RewriteIn";
+import type { RewriteAnswer } from "@/lib/captions/rewrite-post";
+import { PLACE_STATUS, rewriteSave, rewriteSheet, sheetBody, sheetError, toChange, type ApplyMode, type SheetAnswer, type SheetLanguages } from "@/lib/client/post-captions";
 import { cn } from "@/lib/utils";
 
 const SELECT = "h-11 w-full cursor-pointer rounded-full bg-secondary px-3 text-sm font-semibold text-foreground hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
@@ -39,7 +41,7 @@ export function PostCaptionsSheet({ post, onClose, onApplied }: { post: { id: st
   }, [post?.id]);
 
   if (!post) return null;
-  const languages: SheetLanguages = langs === "keep" ? { kind: "keep" } : { kind: "plan", plan: langs === "custom" ? { mode: "custom", custom } : { mode: langs } };
+  const languages: SheetLanguages = langs === "keep" ? { kind: "keep" } : { kind: "plan", plan: planWith(langs, custom) };
 
   const ask = async (step: "preview" | "apply" | "merge") => {
     ctl.current?.abort();
@@ -48,6 +50,22 @@ export function PostCaptionsSheet({ post, onClose, onApplied }: { post: { id: st
     setBusy(step);
     setError("");
     try {
+      // R1628: one language = the captions there, said in it. A post with no words yet is written from its video instead.
+      if (langs === "only" && step !== "merge") {
+        rememberLanguage(custom);
+        const rows = answer?.status === "ok" ? answer.rows : [];
+        if (step === "apply" && answer?.status === "ok" && answer.rewrite) {
+          const done = await api<{ applied: string[]; conflict: string[] }>("/api/captions/rewrite", { method: "POST", json: { action: "apply", postId: post.id, language: custom, items: rewriteSave(rows) }, signal: c.signal, upsell: false });
+          if (c.signal.aborted) return;
+          onApplied(done.applied.length, done.conflict.length);
+          return onClose();
+        }
+        if (step === "preview") {
+          const a = await api<RewriteAnswer>("/api/captions/rewrite", { method: "POST", json: { action: "preview", postId: post.id, language: custom }, signal: c.signal, upsell: false });
+          if (c.signal.aborted) return;
+          if (a.status === "ok") return setAnswer(rewriteSheet(a));
+        }
+      }
       const r = await api<SheetAnswer>("/api/captions/post", { method: "POST", json: sheetBody({ postId: post.id, languages, pick, apply: step === "apply", mode, merge: step === "merge" }), signal: c.signal, upsell: false });
       if (c.signal.aborted) return;
       setAnswer(r);
@@ -77,7 +95,16 @@ export function PostCaptionsSheet({ post, onClose, onApplied }: { post: { id: st
           <label htmlFor="pc-langs" className="text-sm font-semibold">
             Languages
           </label>
-          <select id="pc-langs" className={SELECT} value={langs} disabled={!!busy} onChange={(e) => (setLangs(e.target.value as "keep" | PlanMode), changed())}>
+          <select id="pc-langs" className={SELECT} value={langs} disabled={!!busy} onChange={(e) => {
+              const to = e.target.value as "keep" | PlanMode;
+              setLangs(to);
+              // One language is a rewrite of what is there, so it starts from the language used last and replaces.
+              if (to === "only") {
+                setCustom(lastLanguage() || custom);
+                setMode("replace");
+              }
+              changed();
+            }}>
             <option value="keep">Keep the detected languages</option>
             {PLAN_MODES.map((m) => (
               <option key={m} value={m}>
@@ -85,8 +112,8 @@ export function PostCaptionsSheet({ post, onClose, onApplied }: { post: { id: st
               </option>
             ))}
           </select>
-          {langs === "custom" && (
-            <select aria-label="Second language" className={SELECT} value={custom} disabled={!!busy} onChange={(e) => (setCustom(e.target.value), changed())}>
+          {langs !== "keep" && planNeedsLanguage(langs) && (
+            <select aria-label={langs === "only" ? "Language" : "Second language"} className={SELECT} value={custom} disabled={!!busy} onChange={(e) => (setCustom(e.target.value), changed())}>
               {VERSION_LANGUAGES.map((l) => (
                 <option key={l.code} value={l.code}>
                   {l.name}
@@ -111,7 +138,7 @@ export function PostCaptionsSheet({ post, onClose, onApplied }: { post: { id: st
           )}
         </div>
 
-        <div role="group" aria-label="Apply to" className="flex gap-1 rounded-full bg-secondary p-1 hairline">
+        <div role="group" aria-label="Apply to" hidden={langs === "only"} className="flex gap-1 rounded-full bg-secondary p-1 hairline">
           {(["fill", "replace"] as const).map((m) => (
             <button key={m} type="button" aria-pressed={mode === m} disabled={!!busy} onClick={() => (setMode(m), changed())} className={cn(SEG, mode === m ? "bg-card text-foreground shadow-[0_1px_3px_hsl(var(--foreground)/0.1)]" : "text-muted-foreground")}>
               {m === "fill" ? "Fill missing" : "Replace all"}

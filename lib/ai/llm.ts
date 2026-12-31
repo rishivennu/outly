@@ -121,11 +121,11 @@ export type LlmOpts = {
   images?: { mime: string; data: string }[];
   /** Longest answer wanted, in tokens (sent to OpenRouter; default 4096, enough for a 2,500-word article). */
   maxTokens?: number;
-  /** Let a thinking model think (slower, dearer): only for long-form work such as the blog writer. */
+  /** Let a thinking model think (slower, dearer). No caller asks for it since R1627: the blog writer thought its whole token budget away. */
   reasoning?: boolean;
   /** Web search alongside the prompt (OpenRouter keys only; ignored elsewhere). */
   web?: boolean;
-  /** Only these providers may answer (R1175 blog: Kimi only; R1177: NVIDIA then Kimi, never Gemini). Default: all with a key. */
+  /** Only these providers may answer (R1175 blog: Kimi only; R1177: NVIDIA then Kimi, never Gemini; R1627: Groq between them). Default: all with a key. */
   providers?: Provider[];
   /** R1622: Gemini's light models lead this call (Indian-language captions), everyone else stays behind them in the usual order. */
   geminiFirst?: boolean;

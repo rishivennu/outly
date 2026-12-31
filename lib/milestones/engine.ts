@@ -110,6 +110,12 @@ async function historyOf(accountId: string, targetId: string, publishedAt: numbe
   };
 }
 
+/** R1629: what this account's posts usually reach, for Outlly Live: in total, and by this post's age in its first three days. */
+export async function usualFor(accountId: string, targetId: string, publishedAt: number | null, now: number): Promise<{ total: number | null; byNow: number | null }> {
+  const h = await historyOf(accountId, targetId, publishedAt, now, publishedAt !== null && now - publishedAt <= 72 * 3600_000);
+  return { total: h.usual.views, byNow: h.paceUsual };
+}
+
 type Row = { key: string; metric: string; threshold: number; value: number; outcome: Outcome };
 /**
  * Everything a read passed, and at most one event, written together or not at all. True when what was asked for is

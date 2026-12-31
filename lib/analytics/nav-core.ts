@@ -70,10 +70,15 @@ export function platformTabs(live: readonly Platform[], links: Partial<Record<Pl
   return [...new Set(shown)].sort((a, b) => rank(a) - rank(b)).map((p) => ({ platform: p, href: `/analytics/${p}`, state: links[p] ?? "none" }));
 }
 
-/** Which tab is open: a platform path, Links, or one of the primary views on /analytics. */
-export function activeTab(path: string, view: string | null): { kind: "view"; id: ViewId } | { kind: "platform"; platform: string } | { kind: "links" } | null {
+/** R1629: Outlly Live, the rolling counters. Its own page under Analytics, so it is never read as a platform's name. */
+export const LIVE_HREF = "/analytics/live";
+export const LIVE_LABEL = "Live Counts";
+
+/** Which tab is open: a platform path, Links, Live Counts, or one of the primary views on /analytics. */
+export function activeTab(path: string, view: string | null): { kind: "view"; id: ViewId } | { kind: "platform"; platform: string } | { kind: "links" } | { kind: "live" } | null {
   if (path === "/analytics") return { kind: "view", id: viewOf(view) };
   if (path === "/analytics/links") return { kind: "links" };
+  if (path === LIVE_HREF) return { kind: "live" };
   const m = /^\/analytics\/([a-z]+)$/.exec(path);
   return m ? { kind: "platform", platform: m[1] } : null;
 }

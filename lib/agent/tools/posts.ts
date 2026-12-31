@@ -4,10 +4,11 @@ import { PLATFORMS } from "../../domain";
 import { HttpError } from "../../http";
 import { assertPostSchedulable } from "../../posts/guard-server";
 import { buildPreview } from "../bulk";
+import { LANG_RE } from "../../captions/languages";
 import { CAPTION_LANGUAGES } from "../captions/caption-language-core";
 import { POST_STATUSES, type Action, type Entities, type StatusFilter } from "../intent-core";
-import { agentMayUse } from "../policy-core";
-import { accountNames, findPosts, getPost, lineOf, MAX_POSTS, queryOf, type Found, type Who } from "../posts";
+import { permOf } from "../operations-core";
+import { accountNames, findPosts, getPost, lineOf, mayDo, MAX_POSTS, queryOf, type Found, type Who } from "../posts";
 import { readEntities, type Risk } from "../task-core";
 import { assertToolPermission } from "./permission";
 
@@ -75,7 +76,7 @@ export const Line = z.object({ id: z.string(), title: z.string(), status: z.stri
  * R1588: `next` is the `offset` that reads the following lines, null on the last page. `total` counts every matching post (the engine reads
  * all pages itself), so a model that needs lines past the first page asks again with `offset: next` instead of guessing.
  */
-const HeldOut = z.object({ posts: z.number().int(), outside: z.boolean(), picked: z.array(z.string()), accounts: z.array(z.object({ name: z.string(), platform: z.string(), allowed: z.boolean() })), unlinked: z.object({ posts: z.number().int(), platforms: z.array(z.string()) }) });
+const HeldOut = z.object({ posts: z.number().int(), outside: z.boolean(), picked: z.array(z.string()), accounts: z.array(z.object({ id: z.string(), name: z.string(), platform: z.string(), allowed: z.boolean() })), unlinked: z.object({ posts: z.number().int(), platforms: z.array(z.string()) }) });
 type Held = z.infer<typeof HeldOut>;
 const ListOut = z.object({ lines: z.array(Line), total: z.number().int(), truncated: z.boolean(), notAllowed: z.number().int(), unknownAccounts: z.array(z.string()), next: z.number().int().nullable(), held: HeldOut.optional() });
 type ListOut = z.infer<typeof ListOut>;
@@ -121,8 +122,8 @@ async function heldOf(who: Who, found: Found, platforms: string[] | null): Promi
   const targets = all.flatMap((p) => p.targets.filter((t) => !platforms?.length || platforms.includes(t.platform)));
   const names = await accountNames(who.ownerId, targets.map((t) => t.socialAccountId));
   const pick = new Set(found.outside ? (who.pick ?? []) : []);
-  const accounts = new Map<string, { name: string; platform: string; allowed: boolean }>();
-  for (const t of targets) if (t.socialAccountId && !pick.has(t.socialAccountId) && names.get(t.socialAccountId)) accounts.set(t.socialAccountId, { name: names.get(t.socialAccountId)!, platform: t.platform, allowed: agentMayUse(who.scope, who.settings.permissions, { id: t.socialAccountId, platform: t.platform }) });
+  const accounts = new Map<string, { id: string; name: string; platform: string; allowed: boolean }>();
+  for (const t of targets) if (t.socialAccountId && !pick.has(t.socialAccountId) && names.get(t.socialAccountId)) accounts.set(t.socialAccountId, { id: t.socialAccountId, name: names.get(t.socialAccountId)!, platform: t.platform, allowed: mayDo(who, { id: t.socialAccountId, platform: t.platform }) });
   const unlinked = all.filter((p) => p.targets.some((t) => !t.socialAccountId && (!platforms?.length || platforms.includes(t.platform))));
   const picked = found.outside ? [...(await accountNames(who.ownerId, who.pick ?? [])).values()].filter(Boolean) : [];
   return {
@@ -239,6 +240,8 @@ export const opsTools: OpsTool<any, any>[] = [
   changer("bulk_retry_failed_publish", "retry_failed", "Sends the failed destinations of the matching posts again.", {}, "high"),
   // R1568
   changer("bulk_generate_captions", "generate_captions", "Writes a caption, a title where the platform has one, and hashtags for the matching posts that have no caption, in the creator's voice, from what each post already says about itself. One AI request per post. `language` (R1598) only when the creator named one. `languages` (R1602): 2-3 languages asked together (\"Telugu and English captions\"), one version each, combined per platform; \"video\" = the video's own.", { language: z.enum(CAPTION_LANGUAGES).nullish(), languages: z.array(z.string().regex(/^(?:video|[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?)$/)).min(2).max(3).nullish(), rewrite: z.boolean().nullish(), note: z.string().max(600).nullish() }),
+  // R1628
+  changer("bulk_rewrite_captions", "rewrite_captions", "Rewrites the captions the matching posts already have into the language or style the creator asked for, with the caption engine: the caption, what is said in the video and the media analysis go in; meaning, tone, call to action and series pointers stay. Only caption words change (hashtags when asked), never a date, a destination, a title or media. One AI request per post.", { into: z.string().regex(LANG_RE).nullish(), style: z.string().max(200).nullish(), withTags: z.boolean().nullish(), note: z.string().max(600).nullish() }),
   // R1595
   changer("bulk_generate_hashtags", "generate_hashtags" as Action, "Writes hashtags for the matching posts from what each post says about itself (its transcript, analysis or description) and adds them after the hashtags already there; no tag is ever dropped. One AI request per post.", {}),
   changer("draft_best_post_for_platform", "repurpose_best", "Finds the published post with the best numbers and prepares it as ONE new draft for other connected accounts. Never publishes or schedules.", {}),
@@ -260,9 +263,14 @@ const FOR_ACTION: Partial<Record<Action, string>> = {
   unschedule: "bulk_move_posts_to_draft",
   retry_failed: "bulk_retry_failed_publish",
   generate_captions: "bulk_generate_captions",
+  rewrite_captions: "bulk_rewrite_captions",
   ["generate_hashtags" as Action]: "bulk_generate_hashtags",
   repurpose_best: "draft_best_post_for_platform",
 };
+
+const ACTION_BY_TOOL = new Map((Object.entries(FOR_ACTION) as [Action, string][]).map(([a, t]) => [t, a] as const));
+/** R1628: which kind of work a tool is, so the accounts it may look at are the ones allowed for that work (buildPreview sets it again for a change). Anything else only reads. */
+export const actionOfTool = (name: string): Action => ACTION_BY_TOOL.get(name) ?? "list";
 
 /** The tool that does what a task asks. Reading picks the narrowest list tool that says what is being read. */
 export function opsToolFor(e: Entities): OpsTool<any, any> | null {
@@ -278,7 +286,8 @@ export function opsToolFor(e: Entities): OpsTool<any, any> | null {
 /** Runs a tool: first the person's right to use it (the permission it declares), then its input against its contract. */
 export async function runOpsTool<O = unknown>(tool: OpsTool<any, O>, who: Who, input: unknown, ctx: OpsCtx): Promise<O> {
   await assertToolPermission(tool, who);
+  const op = permOf(actionOfTool(tool.name));
   const parsed = tool.input.safeParse(input);
   if (!parsed.success) throw new HttpError(422, `The ${tool.name} tool was given input it can't use.`, "BAD_TOOL_INPUT");
-  return tool.run(who, parsed.data, ctx);
+  return tool.run({ ...who, op }, parsed.data, ctx);
 }

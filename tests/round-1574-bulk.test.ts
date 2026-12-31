@@ -263,10 +263,6 @@ describe("R1574 six blocked posts (spec 32, 87)", () => {
     expect(rows.map((x) => x.after)).toEqual(posts.map((_, i) => eightOn(1 + i)));
     expect(await Promise.all(posts.map((p) => timeOf(p.id)))).toEqual(before);
 
-    // A yes can't run a change that has nothing allowed in it.
-    const yes = await send(c.session, r.task!.conversationId, "yes");
-    expect(yes.reply!.text).toBe(NEEDS_PERMISSION_TEXT);
-
     const why = await send(c.session, r.task!.conversationId, "why did it fail?");
     expect(why.reply!.text).toContain("I couldn't update these 6 posts");
     expect(why.reply!.text).toContain("don't currently have permission to manage");
@@ -285,6 +281,23 @@ describe("R1574 six blocked posts (spec 32, 87)", () => {
     const done = await tasks.approveTask(c.session, r.task!.id, { budgetMs: 20_000 });
     expect(done.operation!.outcome).toBe("completed");
     expect(await Promise.all(posts.map((p) => timeOf(p.id)))).toEqual(posts.map((_, i) => eightOn(1 + i)));
+  }, 60_000);
+
+  test("R1628: a yes in the chat allows this task only, and the change still waits for its own yes", async () => {
+    const c = await creator();
+    await settings.saveAgentSettings(c.user.id, c.user.id, { permissions: { accounts: [c.ig.id] } });
+    const p = await post(c, tomorrow(9));
+    const before = await timeOf(p.id);
+    const r = await send(c.session, null, MOVE);
+    expect(r.task!.status).toBe("needs_permission");
+    const yes = await send(c.session, r.task!.conversationId, "yes");
+    expect(yes.reply!.text).toContain("Nothing changes until you approve");
+    expect(yes.task).toMatchObject({ id: r.task!.id, status: "awaiting_approval" });
+    expect(await timeOf(p.id)).toBe(before);
+    expect((await settings.getAgentSettings(c.user.id)).permissions).toMatchObject({ accounts: [c.ig.id] });
+    const done = await tasks.approveTask(c.session, r.task!.id, { budgetMs: 20_000 });
+    expect(done.operation!.outcome).toBe("completed");
+    expect(await timeOf(p.id)).toBe(eightOn(1));
   }, 60_000);
 
   test("a change kept off by a switch (schedules) grants that switch", async () => {

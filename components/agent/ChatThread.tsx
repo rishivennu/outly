@@ -12,7 +12,7 @@ import { SMALL_BTN, StatusText, When } from "./bits";
 import { accountAnswer, accountChip, asksForAccounts, runAnchors, RUN_TONE } from "./agent-core";
 import { RunCard } from "./RunCard";
 import { TaskCard } from "./TaskCard";
-import { cardKind, taskAnchors } from "./task-card-core";
+import { cardKind, isRewrite, taskAnchors } from "./task-card-core";
 import { ExecCard } from "./ExecCard";
 import { runShape, runSummary, taskShape, taskSummary, type Layout } from "./workspace-core";
 import { groupMessages, isClarification, quickReplies, scopeName, showRunCard } from "./chat-core";
@@ -146,7 +146,7 @@ export function ChatThread({ conv, loading, problem, onRetry, run, sending, canD
                   <RunLine r={item} onOpen={() => onOpenRun(rid)} />
                 ) : null}
                 {task && onTask && shape && (
-                  <ExecCard shape={shape} summary={taskSummary(task)} title="Review this change">
+                  <ExecCard shape={shape} summary={taskSummary(task)} title={isRewrite(task.operation) ? "Review caption changes" : "Review this change"}>
                     <TaskCard task={task} disabled={sayDisabled || !!sending} canDecide={canDecide} onTask={onTask} onSay={(text) => onSay?.(text)} onScope={() => onScope?.()} picked={picked} accounts={accounts} onGrant={onGrant} onPicked={onPicked} />
                   </ExecCard>
                 )}

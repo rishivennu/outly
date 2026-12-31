@@ -10,7 +10,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
 export const POST = route<{ params: { id: string } }>(
   async (req, { user, params }) => {
     const b = TaskApproveBody.parse(await req.json().catch(() => ({})));
-    return json({ task: await approveTask(user, params.id, { confirmed: b.confirmed === true }) }, { headers: NO_STORE });
+    return json({ task: await approveTask(user, params.id, { confirmed: b.confirmed === true, rev: b.rev }) }, { headers: NO_STORE });
   },
   { limit: [20, 60_000] },
 );

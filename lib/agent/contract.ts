@@ -16,6 +16,8 @@ export const OBJECTIVES = [
   "retrieve_posts",
   "generate_missing_captions",
   "update_captions",
+  /** R1628: existing captions in another language or style. */
+  "rewrite_captions",
   "generate_hashtags",
   "reschedule",
   "redistribute",
@@ -38,7 +40,7 @@ export type RouterMode = (typeof ROUTER_MODES)[number];
 
 /* ---------- accounts ---------- */
 
-export const ACCOUNT_STATES = ["not_connected", "needs_reconnect", "not_selected", "missing_permission", "ready"] as const;
+export const ACCOUNT_STATES = ["not_connected", "needs_reconnect", "not_selected", "agent_denied", "missing_permission", "ready"] as const;
 export type AccountState = (typeof ACCOUNT_STATES)[number];
 
 export const ACCOUNT_ACTIONS = ["grant_access", "select_account", "reconnect", "connect"] as const;
@@ -186,6 +188,10 @@ export const taskStateSchema = z.object({
   lastResult: outcomeSummarySchema.optional(),
   /** R1595: the legacy execution spec (intent-core Entities) the deterministic tools run, rebuilt every turn. Lane A only. */
   exec: z.record(z.string(), z.unknown()).optional(),
+  /** R1628: the last caption change asked for, so "use the caption engine" after a list still knows what was wanted. Entities, as in exec. */
+  wish: z.record(z.string(), z.unknown()).optional(),
+  /** R1628: why the last request did not go through, in the words the creator was shown. */
+  lastFail: z.object({ text: z.string().max(1200), at: z.string().datetime() }).optional(),
   /** Correlation id of the turn that last wrote this state. */
   correlationId: z.string().optional(),
   turn: z.number().int().min(0),

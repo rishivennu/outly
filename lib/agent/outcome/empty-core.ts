@@ -77,6 +77,10 @@ export interface PreviewCounts {
   unlinked?: { posts: number; platforms: readonly string[] };
   /** R1598: cannot_analyze posts whose videos the agent is now watching (a run of analyze_uploaded_video steps). */
   watching?: number;
+  /** R1628: written captions that break a platform's rule and wait for an edit on the card. */
+  toFix?: number;
+  /** R1628: access can be allowed on this very card, so the words point there. */
+  askOnCard?: boolean;
 }
 
 /** R1598: no transcript or analysis yet: the agent watches the videos first instead of guessing (or skipping quietly). */
@@ -130,6 +134,7 @@ export function outsidePickText(scope: string, o: OutsidePick): string {
  * action; "none of them needs this change" only when inspected > 0 and nothing is blocked, failed or undecided.
  */
 export function previewSummaryText(what: string, scope: string, c: PreviewCounts): string {
+  if (c.askOnCard) return previewSummaryText(what, scope, { ...c, askOnCard: false }).replaceAll("Grant access in Review permissions", "Allow access on the card");
   if (!c.posts) return `I looked for ${scope.charAt(0).toLowerCase()}${scope.slice(1)} and found none, so there is nothing to change.`;
   const blocked = c.blocked ?? 0;
   const deciding = c.needsInput ?? 0;
@@ -153,6 +158,7 @@ export function previewSummaryText(what: string, scope: string, c: PreviewCounts
   const watch = Math.min(c.watching ?? 0, cannot);
   if (watch) held.push(watchingText(watch));
   if (cannot - watch) held.push(`${n(cannot - watch, "post")} ${cannot - watch === 1 ? "has" : "have"} nothing I can read (no transcript, analysis or description), so I didn't guess ${cannot - watch === 1 ? "a caption" : "captions"}.`);
+  if (c.toFix) held.push(`${n(c.toFix, "new caption")} ${c.toFix === 1 ? "breaks" : "break"} a platform rule. Edit ${c.toFix === 1 ? "it" : "them"} on the card to include ${c.toFix === 1 ? "it" : "them"}.`);
   if (failed) held.push(`${n(failed, "post")} couldn't be prepared. Ask again to retry ${failed === 1 ? "it" : "them"}.`);
   if (!c.toChange && held.length) return `I found ${n(c.posts, "post")} (${scope}), but I can't change any of them yet. ${held.join(" ")} Review them on the card; nothing changes until you decide.`;
   if (!c.toChange) return `I found ${n(c.posts, "post")} (${scope}), and none of them needs this change.`;
@@ -164,14 +170,17 @@ export interface HeldList {
   posts: number;
   outside: boolean;
   picked: readonly string[];
-  accounts: readonly { name: string; platform: string; allowed?: boolean }[];
+  accounts: readonly { id?: string; name: string; platform: string; allowed?: boolean }[];
   unlinked: { posts: number; platforms: readonly string[] };
+  /** R1628: access can be allowed on this very card, so the words point there. */
+  askOnCard?: boolean;
 }
 
 export const onAccount = (a: { name: string; platform: string }): string => `${a.name} (${platformName(a.platform)})`;
 
 /** R1598: a list that shows nothing while posts matched leads with those posts and where they are, never "found none". */
 export function heldListText(scope: string, h: HeldList): string {
+  if (h.askOnCard) return heldListText(scope, { ...h, askOnCard: false }).replaceAll("Grant access in Review permissions", "Allow access on the card");
   const unlinked = h.unlinked.posts ? h.unlinked : undefined;
   if (h.outside) return outsidePickText(scope, { posts: h.posts, picked: h.picked, elsewhere: h.accounts.map((a) => ({ label: onAccount(a), allowed: a.allowed !== false })), unlinked });
   const sc = `${scope.charAt(0).toLowerCase()}${scope.slice(1)}`;

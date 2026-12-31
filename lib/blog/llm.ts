@@ -14,6 +14,11 @@ import { searchReady, webSearch, type SearchQuery } from "./search";
  * the race by writing first, so the hedge never gets a turn; topic, research and outline now skip it.
  * R1490: web research runs on Tavily search (lib/blog/search.ts) when TAVILY_API_KEY is set: the results go into the
  * prompt and come back as the citations. OpenRouter ":online" stays behind it for a key that has credits.
+ * R1627: no stage asks for thinking any more. Since Nemotron 3 Ultra left our account (404), Super and Lightning
+ * spend all 6,000 tokens on thinking and write not one word of the article (6 of 7 replays on 12-30, 72-127 s, finish
+ * "length"; the seventh took 72 s against a 55 s limit), so more time would not have helped; without thinking Super
+ * writes the same drafts in 8-16 s. Groq's writer now stands behind NVIDIA too: Kimi's credit no longer covers a
+ * draft, which left NVIDIA alone.
  */
 export class BlogLlmError extends Error {
   constructor(message: string, public retryable = true) {
@@ -35,9 +40,9 @@ export function blogModelLabel(): string {
 }
 
 /** One JSON answer. Throws BlogLlmError when nothing answered or the JSON did not parse. */
-export async function blogJson<T>(system: string, prompt: string, opts: Pick<LlmOpts, "maxTokens" | "reasoning" | "temperature" | "timeoutMs" | "fast"> = {}): Promise<{ data: T; model: string }> {
+export async function blogJson<T>(system: string, prompt: string, opts: Pick<LlmOpts, "maxTokens" | "temperature" | "timeoutMs" | "fast"> = {}): Promise<{ data: T; model: string }> {
   if (!blogReady()) throw new BlogLlmError(NO_KEY, false);
-  const r = await llmText(system, prompt, { providers: ["nvidia", "kimi"], json: true, timeoutMs: opts.timeoutMs ?? 50_000, temperature: opts.temperature ?? 0.6, maxTokens: opts.maxTokens ?? 4096, reasoning: opts.reasoning === true, fast: opts.fast === true, meter: { feature: "blog" } });
+  const r = await llmText(system, prompt, { providers: ["nvidia", "groq", "kimi"], json: true, timeoutMs: opts.timeoutMs ?? 50_000, temperature: opts.temperature ?? 0.6, maxTokens: opts.maxTokens ?? 4096, fast: opts.fast === true, meter: { feature: "blog" } });
   if (!r) throw new BlogLlmError("The AI did not answer in time.");
   return { data: parseJson<T>(r.text), model: r.model };
 }

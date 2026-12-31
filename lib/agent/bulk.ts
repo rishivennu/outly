@@ -25,14 +25,18 @@ import { ownedPost, retryTarget } from "../services";
 import { republish } from "../vault/actions";
 import { agentGate } from "./access";
 import { agentEvent } from "./audit";
-import { agentMayUse } from "./policy-core";
+import { alreadyIn, captionLanguage } from "../captions/rewrite-core";
+import { rewriteCaptions } from "../captions/rewrite";
+import { agentMayDo, mayWrite, OUTSIDE_CONTRACT, permOf, type OnceGrant } from "./operations-core";
+import { getAgentSettings } from "./settings";
+import { rewriteLabel } from "./captions/rewrite-ask-core";
 import { describeOp, planTargetEdit } from "./caption-edit-core";
 import { needsCaption } from "../calendar/where";
 import { ADAPT_MAX } from "../ai/adapt-core";
 import { captionSources, writeCaptions, type CaptionSource } from "./captions";
 import { writeVersionCaptions } from "../captions/post-captions";
 import { languageName } from "../captions/languages";
-import { editedHere, seriesCaption, seriesTagFrom, seriesTagOf } from "./captions/caption-state-core";
+import { editedHere, keepSeriesTag, seriesCaption, seriesTagFrom, seriesTagOf, withoutSeries } from "./captions/caption-state-core";
 import type { CaptionLanguage } from "./captions/caption-language-core";
 import { onAccount, outsidePickText, watchingText } from "./outcome/empty-core";
 import { editedTexts } from "./services/scheduled";
@@ -40,9 +44,9 @@ import { addDays, atLocal, civilAt, civilKey, dayStart, timeAt, timeLabel } from
 import { avoidOf, type Entities } from "./intent-core";
 import { rankPosts, scoreWords } from "./performance";
 import { BLOCKING, codeOf, isBlocking, OUTCOME_LABEL, outcomeOf, OUTCOME_TITLE, recoveryOf, type OutcomeCode, type Reason } from "./outcome-core";
-import { accountNames, blockedTargets, findPosts, queryOf, resolveAccounts, targetsInScope, titleOf, type FoundPost, type FoundTarget, type Who } from "./posts";
+import { accountNames, blockedTargets, findPosts, mayDo, queryOf, resolveAccounts, targetsInScope, titleOf, type FoundPost, type FoundTarget, type Who } from "./posts";
 import { dayLabel, detectConflicts, effective, frequencyLabel, HORIZON_DAYS, planRedistribution, rangeLabel, validatePlan, violations, type Booking, type Frequency, type HM, type Plan, type PlanInput, type PlanMove } from "./schedule-core";
-import { CAPTION_ACTIONS, moveLabel, opOf, readEntities, riskOf, scopeLabel, spreadLabel } from "./task-core";
+import { CAPTION_ACTIONS, moveLabel, opOf, PREVIEW_STATUSES, readEntities, riskOf, scopeLabel, spreadLabel } from "./task-core";
 import { actingUser } from "./tools/common";
 import { holdsAgentRun, releaseAgentRun, reserveAgentRun } from "./usage";
 import { coverPreviewBase, isPublicPath, mediaPreviewBase, previewKey, previewPath } from "../media/preview-core";
@@ -82,12 +86,12 @@ type TextField = (typeof TEXT_FIELDS)[number];
 const isTextField = (f: string): f is TextField => (TEXT_FIELDS as readonly string[]).includes(f);
 const isCaptionKind = (k: string) => (CAPTION_ACTIONS as readonly string[]).includes(k);
 /** R1568: captions the agent wrote are saved and put back exactly like words the creator dictated. */
-const isWordKind = (k: string) => isCaptionKind(k) || isGenKind(k);
+const isWordKind = (k: string) => isCaptionKind(k) || isGenKind(k) || k === "rewrite_captions";
 /** R1595: the changes whose words the writer makes (captions, or hashtags only): written into the preview first. */
 const GEN_KINDS = new Set(["generate_captions", "generate_hashtags"]);
 const isGenKind = (k: string | null | undefined) => !!k && GEN_KINDS.has(k);
 /** The changes Undo can put back: the one list for the card, the chat and the pipeline (REVIEW2 S7). */
-export const UNDOABLE: ReadonlySet<string> = new Set<string>([...CAPTION_ACTIONS, "reschedule", "generate_captions", "generate_hashtags", "redistribute"]);
+export const UNDOABLE: ReadonlySet<string> = new Set<string>([...CAPTION_ACTIONS, "reschedule", "generate_captions", "generate_hashtags", "rewrite_captions", "redistribute"]);
 /** R1588: changes that move a post's time; they are applied, checked and undone the same way. */
 const isMoveKind = (k: string) => k === "reschedule" || k === "redistribute";
 
@@ -147,6 +151,7 @@ export function whatOf(e: Entities): string {
   if (e.action === "redistribute") return spreadLabel(e);
   if (e.action === "unschedule") return "Take off the schedule and keep as drafts";
   if (e.action === "retry_failed") return "Send the failed destinations again";
+  if (e.action === "rewrite_captions") return rewriteLabel(e);
   if (e.action === "generate_captions" && e.languages && e.languages.length > 1) return `${e.rewrite ? "Rewrite the captions" : "Write captions"} in ${listOf(e.languages.map((l) => (l === "video" ? "the video's language" : languageName(l))))}`;
   if (e.action === "generate_captions") return e.rewrite ? "Rewrite the captions" : "Write captions and hashtags";
   if ((e.action as string) === "generate_hashtags") return "Add hashtags";
@@ -157,6 +162,8 @@ export function whatOf(e: Entities): string {
 const UNCHANGED: Record<string, string[]> = {
   caption: ["The rest of each caption", "Scheduled times", "Destinations", "Media"],
   reschedule: ["Captions and hashtags", "Destinations", "Media"],
+  rewrite: ["Publishing dates", "Accounts", "Media", "Titles and hashtags"],
+  rewrite_tags: ["Publishing dates", "Accounts", "Media", "Titles"],
   redistribute: ["Captions and hashtags", "Thumbnails and media", "Platform settings", "Destinations", "Nothing is published, copied or deleted"],
   unschedule: ["Captions and hashtags", "Destinations", "Media"],
   retry_failed: ["Captions and hashtags", "Destinations that already went out"],
@@ -171,6 +178,9 @@ const UNCHANGED: Record<string, string[]> = {
 /* ------------------------------------------------------------------ preview */
 
 type Row = Omit<Prisma.AgentOperationChangeCreateManyInput, "operationId" | "ownerId" | "idx">;
+/** R1628: a caption that is still being written, and one the creator left out on the preview. */
+const WRITING = "writing";
+const DESELECTED = "deselected";
 type TargetScope = Parameters<typeof targetsInScope>[2];
 
 function captionRows(who: Who, posts: FoundPost[], e: Entities, q: TargetScope, restricted: Restricted): Row[] {
@@ -850,6 +860,280 @@ async function writtenRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost
   return { rows, ...said };
 }
 
+/* ---------- R1628: the captions a post already has, in another language or tone ---------- */
+
+/** The most posts one rewrite covers (one AI request each), and how long the first answer may keep writing. */
+const REWRITE_MAX = 200;
+const WRITE_FIRST_MS = 25_000;
+const WRITE_LEASE_MS = 60_000;
+const WRITE_CONCURRENCY = 4;
+const REWRITE_MORE = `One change covers ${REWRITE_MAX} posts. Approve these, then ask again for the rest.`;
+const NOT_WRITTEN = "The writer couldn't come up with a caption for this one. Try writing it again.";
+
+export type CaptionRewriter = typeof rewriteCaptions;
+let rewriter: CaptionRewriter = rewriteCaptions;
+/** Tests install a deterministic writer; null puts the caption engine back. */
+export function setCaptionRewriter(fn: CaptionRewriter | null): void {
+  rewriter = fn ?? rewriteCaptions;
+}
+
+const goesOutSoon = (p: FoundPost, t: FoundTarget) => goneOut(p) || !EDITABLE_TARGET.has(t.platformStatus);
+
+/**
+ * One row per destination whose words will be rewritten ("writing"), plus one for its hashtags when they were asked
+ * for. Everything that is left alone is a row too, with the reason: nothing matched is ever dropped in silence. A
+ * caption that is only a file name or "Part 05" is no caption: it is written from what was said and seen in the
+ * video, and when there is nothing to read it is left alone instead of guessed.
+ */
+async function rewriteRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost[], e: Entities, q: TargetScope, restricted: Restricted): Promise<Built> {
+  const rows: Row[] = [];
+  const edited = await editedTexts(who.ownerId, posts.map((p) => p.id));
+  const stub = (p: FoundPost, t: FoundTarget) => needsCaption(t, { filename: p.media?.originalFilename ?? null, postTitle: p.title, hook: p.hook, userEdited: editedHere(edited.get(p.id), t) });
+  const empty = posts.filter((p) => targetsInScope(who, p, q).some((t) => !goesOutSoon(p, t) && stub(p, t)));
+  const sources = empty.length ? await captionSources(who.ownerId, empty.map((p) => p.id)) : new Map<string, CaptionSource>();
+  const unread: FoundPost[] = [];
+  let taken = 0;
+  for (const p of [...posts, ...blockedPosts]) {
+    const off = blockedTargets(who, p, q);
+    noteRestricted(who, restricted, off);
+    const row = (t: FoundTarget, field: TextField, x: Partial<Row>): Row => ({ postId: p.id, targetId: t.id, platform: t.platform, accountId: t.socialAccountId, field, before: t[field], after: t[field], baseRev: rev(p.status, p.scheduledAt, t[field]), status: "skipped", ...x });
+    for (const t of off) rows.push(row(t, quickFields(t.platform as Platform).body, { code: "blocked_agent_permission", reason: MSG.targetOffLimits }));
+    const targets = targetsInScope(who, p, q);
+    if (!targets.length && !off.length) rows.push({ postId: p.id, field: "caption", status: "skipped", reason: "This post has no destinations yet, so there is no caption to change." });
+    if (!targets.length) continue;
+    const todo: FoundTarget[] = [];
+    for (const t of targets) {
+      const f = quickFields(t.platform as Platform).body;
+      if (goesOutSoon(p, t)) rows.push(row(t, f, { code: "already_publishing", reason: goneOut(p) ? MSG.goneOut : MSG.targetOut }));
+      else if (stub(p, t) && !sources.has(p.id)) {
+        rows.push(row(t, f, { code: "cannot_analyze", reason: NOTHING_TO_READ }));
+        if (!unread.includes(p)) unread.push(p);
+      } else if (e.into && !e.style && !e.withTags && !stub(p, t) && alreadyIn(e.into, t[f] ?? "")) rows.push(row(t, f, { status: "already" }));
+      else todo.push(t);
+    }
+    if (!todo.length) continue;
+    if (taken >= REWRITE_MAX) {
+      for (const t of todo) rows.push(row(t, quickFields(t.platform as Platform).body, { code: "not_written", reason: REWRITE_MORE }));
+      continue;
+    }
+    taken++;
+    for (const t of todo) {
+      const f = quickFields(t.platform as Platform);
+      rows.push(row(t, f.body, { status: WRITING, after: null }));
+      if (e.withTags && f.hashtags) rows.push(row(t, "hashtags", { status: WRITING, after: null }));
+    }
+  }
+  // R1598: a video nobody has watched yet can be watched first; until then its caption is left alone.
+  const watch = await unwatched(who.ownerId, unread);
+  return { rows, ...(watch.length ? { watch } : {}) };
+}
+
+type WriteRow = Pick<AgentOperationChange, "id" | "postId" | "targetId" | "platform" | "field" | "before" | "status" | "code">;
+
+/** One post's words: one request to the caption engine, whatever number of destinations it has. */
+async function writePost(who: { ownerId: string; now: Date }, e: Entities, postId: string, rows: WriteRow[], src: CaptionSource | undefined): Promise<HttpError | null> {
+  const put = (ids: string[], data: Prisma.AgentOperationChangeUpdateManyMutationInput) => (ids.length ? db.agentOperationChange.updateMany({ where: { id: { in: ids }, status: WRITING }, data }) : null);
+  const p = await db.post.findFirst({ where: { id: postId, userId: who.ownerId, ...ACTIVE_WHERE }, select: { title: true, hook: true, format: true, mediaId: true, batchName: true, media: { select: { originalFilename: true } }, targets: true } });
+  if (!p) {
+    await put(rows.map((r) => r.id), { status: "skipped", code: "deleted", reason: MSG.deleted });
+    return null;
+  }
+  const edited = (await editedTexts(who.ownerId, [postId])).get(postId);
+  const words = rows.filter((r) => r.field !== "hashtags" && r.targetId);
+  const stub = (r: WriteRow) => {
+    const t = p.targets.find((x) => x.id === r.targetId);
+    return !withoutSeries(r.before ?? "") || (!!t && needsCaption(t, { filename: p.media?.originalFilename ?? null, postTitle: p.title, hook: p.hook, userEdited: editedHere(edited, t) }));
+  };
+  const fresh = words.filter(stub);
+  const kept = words.filter((r) => !fresh.includes(r));
+  const note = [e.note, e.style ? `What the creator asked for: ${e.style}` : ""].filter(Boolean).join("\n") || undefined;
+  const got = new Map<string, { text: string; tags?: string; bad?: string }>();
+  let blocked: HttpError | null = null;
+  if (kept.length) {
+    const language = e.into ?? captionLanguage(kept.map((r) => r.before ?? "").join("\n"));
+    const w = await rewriter(who.ownerId, { language, places: kept.map((r) => ({ id: r.targetId!, platform: r.platform as Platform, text: withoutSeries(r.before ?? "") })), heard: src?.said ?? null, seen: src?.seen ?? null, tags: !!e.withTags, note }, { chargeAs: "agent", payer: who.ownerId, now: who.now, timeoutMs: 24_000 });
+    if (w.ok) for (const i of w.items) got.set(i.id, { text: i.text, tags: i.hashtags });
+    else blocked = w.blocked;
+  }
+  if (fresh.length && src && !blocked) {
+    const platforms = PLATFORMS.filter((x) => fresh.some((r) => r.platform === x));
+    const w = e.into ? await writeVersionCaptions(who, src, platforms, [e.into], p.mediaId ?? null) : await writeCaptions(who, src, platforms);
+    if (w.ok)
+      for (const r of fresh) {
+        const c = w.items.find((x) => x.platform === r.platform);
+        const text = ((r.field === "description" ? c?.description || c?.caption : c?.caption) ?? "").trim();
+        const bad = w.banned.find((b) => b.platform === r.platform);
+        if (text) got.set(r.targetId!, { text, tags: c?.hashtags ?? undefined, ...(bad ? { bad: `The writer used "${bad.word}", a word you asked the agent to avoid. Edit this one by hand.` } : {}) });
+      }
+    else blocked = w.blocked;
+  }
+  for (const r of words) {
+    const tagRow = rows.find((x) => x.field === "hashtags" && x.targetId === r.targetId);
+    const g = got.get(r.targetId!);
+    const t = p.targets.find((x) => x.id === r.targetId);
+    if (!g || !t) {
+      await put([r.id, ...(tagRow ? [tagRow.id] : [])], { status: "skipped", code: "not_written", reason: blocked?.message ?? (fresh.includes(r) && !src ? NOTHING_TO_READ : NOT_WRITTEN), ...(fresh.includes(r) && !src ? { code: "cannot_analyze" } : {}) });
+      continue;
+    }
+    const text = keepSeriesTag(g.text, seriesTagOf(r.before));
+    const next = { title: t.title, caption: t.caption, description: t.description, hashtags: tagRow && g.tags ? g.tags : t.hashtags, [r.field]: text };
+    const issue = copyLimitIssues({ platform: t.platform as Platform, ...next, firstComment: t.firstComment, thread: t.thread }, p.format as PostFormat)[0];
+    const reason = issue?.message ?? g.bad ?? null;
+    const done = reason ? { status: "flagged", code: "validation_failed", reason } : { status: "pending", code: null, reason: null };
+    await put([r.id], holds(text, r.before) ? { status: "already", after: text } : { ...done, after: text });
+    if (tagRow) await put([tagRow.id], g.tags && !holds(g.tags, tagRow.before) ? { ...done, after: g.tags } : { status: "already", after: tagRow.before });
+  }
+  return blocked;
+}
+
+/**
+ * R1628: writes the captions a rewrite still waits for, inside a time budget, and can be called again to go on: the
+ * first answer, the open tab and the cron sweep all come through here, one at a time (a lease). When the last one is
+ * written the change becomes the preview that waits for a yes. Nothing here touches a post.
+ */
+export async function writeMore(ownerId: string, id: string, opts: { budgetMs: number }): Promise<AgentOperation | null> {
+  const deadline = Date.now() + opts.budgetMs;
+  const mine = { id, ownerId, status: "preparing" };
+  const lease = () => ({ leaseUntil: new Date(Date.now() + WRITE_LEASE_MS) });
+  const claim = await db.agentOperation.updateMany({ where: { ...mine, kind: "rewrite_captions", OR: [{ leaseUntil: null }, { leaseUntil: { lt: new Date() } }] }, data: lease() });
+  const op = await db.agentOperation.findFirst({ where: { id, ownerId } });
+  if (!op || !claim.count) return op;
+  const e = operationEntities(op);
+  const who = { ownerId, now: new Date() };
+  try {
+    const rows: WriteRow[] = await db.agentOperationChange.findMany({ where: { operationId: id, status: WRITING }, orderBy: { idx: "asc" }, select: { id: true, postId: true, targetId: true, platform: true, field: true, before: true, status: true, code: true } });
+    const postIds = [...new Set(rows.map((r) => r.postId))];
+    const sources = new Map<string, Map<string, CaptionSource>>();
+    const sourceOf = async (postId: string) => {
+      const chunk = postIds.slice(Math.floor(postIds.indexOf(postId) / 20) * 20).slice(0, 20);
+      const key = chunk[0]!;
+      if (!sources.has(key)) sources.set(key, await captionSources(ownerId, chunk));
+      return sources.get(key)!.get(postId);
+    };
+    const state = { blocked: null as HttpError | null, gone: false };
+    await pool(postIds, WRITE_CONCURRENCY, async (postId) => {
+      if (state.blocked || state.gone || Date.now() >= deadline) return;
+      // Cancelled or replaced while it was writing: stop spending on it.
+      if (!(await db.agentOperation.updateMany({ where: mine, data: lease() })).count) {
+        state.gone = true;
+        return;
+      }
+      const own = rows.filter((r) => r.postId === postId);
+      try {
+        state.blocked ??= await writePost(who, e, postId, own, await sourceOf(postId));
+      } catch (err) {
+        console.error("[agent rewrite]", err instanceof Error ? err.message : err);
+        await db.agentOperationChange.updateMany({ where: { id: { in: own.map((r) => r.id) }, status: WRITING }, data: { status: "skipped", code: "not_written", reason: NOT_WRITTEN } });
+      }
+    });
+    // The allowance is used up (or AI is off on this plan): the rest says so, and what was written still waits for a yes.
+    if (state.blocked) await db.agentOperationChange.updateMany({ where: { operationId: id, status: WRITING }, data: { status: "skipped", code: "not_written", reason: state.blocked.message } });
+    if (!state.gone && !(await db.agentOperationChange.count({ where: { operationId: id, status: WRITING } }))) await writingDone(op, state.blocked);
+  } finally {
+    await db.agentOperation.updateMany({ where: mine, data: { leaseUntil: null } }).catch(() => null);
+  }
+  return db.agentOperation.findFirst({ where: { id, ownerId } });
+}
+
+async function writingDone(op: AgentOperation, blocked: HttpError | null): Promise<void> {
+  const pending = await db.agentOperationChange.findMany({ where: { operationId: op.id, status: "pending" }, select: { postId: true } });
+  const reapprove = await approvedCount(op.ownerId, [...new Set(pending.map((r) => r.postId))]);
+  const scope = parse<ScopeJson>(op.scope, {});
+  const note = [blocked?.message, againText(reapprove)].filter(Boolean).join(" ");
+  const n = await db.agentOperation.updateMany({ where: { id: op.id, status: "preparing" }, data: { status: "preview", total: pending.length, leaseUntil: null, scope: JSON.stringify({ ...scope, reapprove, ...(note ? { note } : {}) }) } });
+  if (!n.count) return;
+  await recount(op.id);
+  await agentEvent(op.ownerId, { actorId: op.actorId, actor: "agent", type: "operation.preview", summary: `Preview ready: ${op.kind}, ${pending.length} changes.`, data: { operationId: op.id, taskId: op.taskId, kind: op.kind } });
+}
+
+/** "Try writing again": only the captions that couldn't be written, on a preview that still waits. */
+export async function rewriteAgain(ownerId: string, id: string): Promise<number> {
+  const rows = await db.agentOperationChange.findMany({ where: { operationId: id, ownerId, status: "skipped", code: "not_written", targetId: { not: null } }, select: { id: true } });
+  if (!rows.length) return 0;
+  const n = await db.agentOperation.updateMany({ where: { id, ownerId, kind: "rewrite_captions", status: "preview" }, data: { status: "preparing", leaseUntil: null } });
+  if (!n.count) return 0;
+  await db.agentOperationChange.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { status: WRITING, code: null, reason: null, after: null } });
+  return rows.length;
+}
+
+/** The rewrites whose tab was closed: carried on, or closed when nothing finished them for an hour. */
+async function sweepRewrites(now: Date, deadline: number): Promise<void> {
+  const stale = await db.agentOperation.findMany({ where: { status: "preparing", kind: "rewrite_captions", updatedAt: { lt: new Date(now.getTime() - 20_000) }, OR: [{ leaseUntil: null }, { leaseUntil: { lt: now } }] }, orderBy: { updatedAt: "asc" }, take: 3 });
+  for (const op of stale) {
+    if (op.createdAt.getTime() < now.getTime() - REWRITE_MAX_MS) {
+      const n = await db.agentOperation.updateMany({ where: { id: op.id, status: "preparing" }, data: { status: "superseded", idemKey: null } });
+      if (n.count) await syncTask(op, "failed", "The new captions took too long to write. Nothing was changed. Ask again.");
+      continue;
+    }
+    if (deadline - Date.now() < 4_000) return;
+    const done = await writeMore(op.ownerId, op.id, { budgetMs: Math.min(20_000, deadline - Date.now() - 2_000) });
+    if (done?.status === "preview" && done.taskId) await settlePreview(done.ownerId, done.taskId, done.id);
+  }
+}
+
+/** After the writing or a decision: the task waits on what is left (a yes, access, a decision), or ends when nothing is. */
+export async function settlePreview(ownerId: string, taskId: string, operationId: string): Promise<void> {
+  const op = await db.agentOperation.findFirst({ where: { id: operationId, ownerId }, select: { kind: true, params: true } });
+  const t = await postCounts(operationId);
+  const redo = t.reasons.some((r) => r.code === "not_written");
+  const status = t.pending || t.deselected || (op?.kind === "rewrite_captions" && (t.flagged || redo)) ? "awaiting_approval" : t.blocked ? "needs_permission" : t.needsInput ? "needs_attention" : null;
+  if (status) {
+    // spec 9: what the posts look like when the change is shown, so the finished one is checked against it.
+    if (op?.kind === "rewrite_captions") await import("./services/bulk-pipeline").then((m) => m.savePrint(ownerId, operationId)).catch((err: unknown) => console.error("[agent rewrite] print", err instanceof Error ? err.message : err));
+    await db.agentTask.updateMany({ where: { id: taskId, ownerId, operationId, status: { in: ["planning", ...PREVIEW_STATUSES] } }, data: { status, finishedAt: null } });
+    return;
+  }
+  // Every post kept as it was: a record of why, never a plan to run.
+  const cannot = t.reasons.find((r) => r.code === "cannot_analyze")?.posts ?? 0;
+  const invalid = await db.agentOperationChange.count({ where: { operationId, code: "validation_failed" } });
+  const words = !!op && isWordKind(op.kind);
+  const lead = "Nothing was changed";
+  const note = invalid || cannot || t.skipped ? `${lead}. Open the card to see why each post was left as it is.` : words ? `${lead}: every caption already is what you asked for.` : `${lead}: every post keeps its original time.`;
+  await db.agentOperation.updateMany({ where: { id: operationId, ownerId, status: "preview" }, data: { status: "completed", finishedAt: new Date(), idemKey: null } });
+  await db.agentTask.updateMany({ where: { id: taskId, ownerId, operationId }, data: { status: "completed", finishedAt: new Date(), result: JSON.stringify({ note, onCard: true }) } });
+}
+
+/* ---------- R1628: the creator's own changes to a caption preview ---------- */
+
+const EDITABLE_ROW = ["pending", "flagged", DESELECTED, "already"];
+
+/**
+ * Before the yes only: the creator rewords one caption, or leaves a post out (and takes it back). The words go
+ * through the same platform limits as any caption; the preview's totals and version move with it.
+ */
+export async function editPreview(who: Who, id: string, d: { rowId?: string; postId?: string; after?: string; selected?: boolean }): Promise<void> {
+  const op = await db.agentOperation.findFirst({ where: { id, ownerId: who.ownerId } });
+  if (!op) throw new HttpError(404, "That change isn't there any more.", "NOT_FOUND");
+  if (!isWordKind(op.kind)) throw new HttpError(409, "Only captions can be edited here.", "NOT_EDITABLE");
+  const closed = () => new HttpError(409, op.status === "preparing" ? "The new captions are still being written." : "This change is no longer waiting for your approval.", "NOT_PENDING");
+  if (op.status !== "preview") throw closed();
+  const rows = await db.agentOperationChange.findMany({ where: { operationId: id, ownerId: who.ownerId, status: { in: EDITABLE_ROW }, targetId: { not: null }, ...(d.rowId ? { id: d.rowId } : { postId: d.postId ?? "" }) } });
+  if (!rows.length || (d.after !== undefined && rows.length !== 1)) throw new HttpError(404, "That caption isn't part of this change.", "NOT_FOUND");
+  // The yes and an edit can't cross: the preview has to be waiting still, and an approval that read the old version fails.
+  const held = await db.agentOperation.updateMany({ where: { id, ownerId: who.ownerId, status: "preview" }, data: { updatedAt: new Date() } });
+  if (!held.count) throw closed();
+  for (const r of rows) {
+    const after = d.after !== undefined ? d.after.replace(/\r\n?/g, "\n").trim() : (r.after ?? "");
+    const issue = await rowIssue(who.ownerId, op.id, r, after);
+    const off = d.selected === undefined ? r.status === DESELECTED : !d.selected;
+    const status = holds(after, r.before) ? (r.status === "already" || d.after !== undefined ? "already" : off ? DESELECTED : "pending") : off ? DESELECTED : issue ? "flagged" : "pending";
+    await db.agentOperationChange.updateMany({ where: { id: r.id, status: { in: EDITABLE_ROW } }, data: { after, status, code: status === "flagged" ? "validation_failed" : null, reason: status === "flagged" ? issue : null } });
+  }
+  const total = await db.agentOperationChange.count({ where: { operationId: id, status: "pending" } });
+  await db.agentOperation.updateMany({ where: { id, status: "preview" }, data: { total } });
+  await recount(id);
+}
+
+async function rowIssue(ownerId: string, operationId: string, r: AgentOperationChange, after: string): Promise<string | null> {
+  const t = await db.postTarget.findFirst({ where: { id: r.targetId ?? "", post: { userId: ownerId } }, include: { post: { select: { format: true } } } });
+  if (!t || !isTextField(r.field)) return MSG.deleted;
+  const next = { title: t.title, caption: t.caption, description: t.description, hashtags: t.hashtags };
+  for (const o of await db.agentOperationChange.findMany({ where: { operationId, targetId: t.id, status: { in: ["pending", "flagged"] } } })) if (isTextField(o.field) && o.after != null) next[o.field] = o.after;
+  next[r.field] = after;
+  if (r.field !== "hashtags" && r.field !== "title" && !after && (t.post.format === "text" || r.before?.trim())) return "Write a caption, or leave this post out.";
+  return copyLimitIssues({ platform: t.platform as Platform, ...next, firstComment: t.firstComment, thread: t.thread }, t.post.format as PostFormat)[0]?.message ?? null;
+}
+
 /**
  * "Take my best-performing video and prepare it as a draft for another platform." Best is by the numbers Outlly
  * holds (lib/agent/performance.ts), never a model's pick. The draft goes to connected accounts the agent may use
@@ -897,7 +1181,7 @@ async function bestDraftRows(who: Who, posts: FoundPost[], e: Entities): Promise
 
 /** `reapprove`: posts in this change that were already approved and will need approval again once their words change. */
 /** `blocked` and `needsInput` (R1574): posts the agent may not change yet, and posts waiting for a decision (a time that has passed). */
-export type PreviewResult = Said & { operationId: string | null; posts: number; toChange: number; reapprove: number; truncated: boolean; notAllowed: number; unknownAccounts: string[]; accounts: { id: string; platform: string; name: string }[]; blocked?: number; needsInput?: number; schedule?: ScheduleSummary; unlinked?: { posts: number; platforms: string[] }; restrictedNames?: string[]; watch?: string[] };
+export type PreviewResult = Said & { operationId: string | null; posts: number; toChange: number; reapprove: number; truncated: boolean; notAllowed: number; unknownAccounts: string[]; accounts: { id: string; platform: string; name: string }[]; blocked?: number; needsInput?: number; schedule?: ScheduleSummary; unlinked?: { posts: number; platforms: string[] }; restrictedNames?: string[]; watch?: string[]; writing?: { left: number; ready: number }; /** R1628: stopped, or replaced by a newer request, while its captions were being written. */ gone?: boolean; cannotAnalyze?: number };
 
 /**
  * New words on a post that was approved send it back for approval (lib/review.ts: an approval only clears the
@@ -917,6 +1201,8 @@ async function approvedCount(ownerId: string, postIds: string[]): Promise<number
 const againText = (n: number) => (n ? `${n} of these ${n === 1 ? "was" : "were"} already approved and will need approval again.` : "");
 
 const WRITING_STALE_MS = 120_000;
+/** R1628: a rewrite nobody finished for this long is closed; until then the open tab and the sweep carry it on. */
+const REWRITE_MAX_MS = 60 * 60_000;
 /** How long written captions whose preview was replaced can still be shown again instead of written again. */
 const REUSE_WRITTEN_MS = 10 * 60_000;
 /** A claim this old has no writer left (a writing takes seconds): the sweep closes it. */
@@ -941,7 +1227,7 @@ async function claimWriting(who: Who, input: { taskId: string | null; conversati
       // theirs to approve or cancel and only gives the key up (whichever is approved second sees the posts changed).
       await db.agentOperation.updateMany({ where: { id: prior.id, idemKey, status: "preview" }, data: { idemKey: null, ...(held === "gone" ? { status: "superseded" } : {}) } });
     } else {
-      if (prior?.status === "preparing" && prior.createdAt.getTime() > Date.now() - WRITING_STALE_MS) return { say: WRITING_NOW };
+      if (prior?.status === "preparing" && (prior.kind === "rewrite_captions" ? prior.updatedAt : prior.createdAt).getTime() > Date.now() - WRITING_STALE_MS) return { say: WRITING_NOW };
       // A finished change, or a claim nobody is working on any more, gives the key up.
       if (prior) await db.agentOperation.updateMany({ where: { id: prior.id, idemKey }, data: { idemKey: null, ...(prior.status === "preparing" ? { status: "superseded" } : {}) } });
     }
@@ -1027,7 +1313,7 @@ async function outsideSay(who: Who, e: Entities, q: Parameters<typeof blockedTar
   const [picked, there] = await Promise.all([accountNames(who.ownerId, who.pick ?? []), accountNames(who.ownerId, all.flatMap((p) => inAsk(p).map((t) => t.socialAccountId)))]);
   const pickSet = new Set(who.pick ?? []);
   const platformOf = new Map(all.flatMap((p) => p.targets.flatMap((t) => (t.socialAccountId ? [[t.socialAccountId, t.platform] as const] : []))));
-  const elsewhere = [...there].filter(([id, name]) => !pickSet.has(id) && !!name).map(([id, name]) => ({ label: onAccount({ name, platform: platformOf.get(id) ?? "" }), allowed: agentMayUse(who.scope, who.settings.permissions, { id, platform: platformOf.get(id) ?? "" }) }));
+  const elsewhere = [...there].filter(([id, name]) => !pickSet.has(id) && !!name).map(([id, name]) => ({ label: onAccount({ name, platform: platformOf.get(id) ?? "" }), allowed: mayDo(who, { id, platform: platformOf.get(id) ?? "" }) }));
   return outsidePickText(scopeLabel(e), { posts: out.posts.length + out.notAllowed, picked: [...picked.values()].filter(Boolean), elsewhere, unlinked: unlinkedPosts.length ? { posts: unlinkedPosts.length, platforms } : undefined });
 }
 
@@ -1035,8 +1321,10 @@ async function outsideSay(who: Who, e: Entities, q: Parameters<typeof blockedTar
  * Finds the posts and stores the exact changes as an operation waiting for approval. Writes nothing to any post.
  * An earlier preview of the same task is superseded; the same request twice returns the first preview.
  */
-export async function buildPreview(who: Who, input: { taskId: string | null; conversationId: string | null; entities: Entities }): Promise<PreviewResult> {
+export async function buildPreview(asked: Who, input: { taskId: string | null; conversationId: string | null; entities: Entities; /** R1628: how long a rewrite may keep writing inside this request; the rest is carried on. */ writeMs?: number }): Promise<PreviewResult> {
   const e = input.entities;
+  // R1628: every account is judged for this kind of change, whoever called.
+  const who: Who = { ...asked, op: permOf(e.action), once: asked.once?.op === permOf(e.action) ? asked.once : null };
   // For "a draft of my best video for YouTube" the platform and account say where the draft goes, not which posts to look at.
   const q0 = await queryOf(who, e.action === "repurpose_best" ? { ...e, platforms: null, accountNames: null } : e);
   const query = q0.query;
@@ -1047,22 +1335,26 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
   const showBlocked = !!e.action && e.action !== "repurpose_best" && e.action !== "list";
   const blockedPosts = showBlocked ? found.blocked : [];
   const flag = FLAG_OF(e.action);
-  const flagOff = !!flag && who.settings.permissions[flag] === false;
+  const flagOff = !!flag && who.settings.permissions[flag] === false && !who.once?.flag;
   const matched = found.posts.length + blockedPosts.length;
   let none: PreviewResult = { operationId: null, posts: matched, toChange: 0, reapprove: 0, truncated: found.truncated, notAllowed: Math.max(0, found.notAllowed - blockedPosts.length), unknownAccounts: q0.unknownAccounts, accounts: q0.accounts };
   if (!matched && e.action && found.outside) return { ...none, say: await outsideSay(who, e, query, found.outside) };
   if (!matched || !e.action) return none;
   // The agent settings are part of what the preview was made with: access granted since makes a fresh one.
   const perms = who.settings.permissions;
-  const hash = createHash("sha1").update(JSON.stringify([e, found.posts.map((p) => [p.id, p.updatedAt.getTime()]), blockedPosts.map((p) => p.id), [perms.accounts, perms.platforms, perms.editCaptions, perms.manageSchedules], e.action === "generate_captions" ? captionLanguageOf(who, e) : null, e.action === "redistribute" ? Math.floor(who.now.getTime() / 600_000) : 0])).digest("hex").slice(0, 24);
+  const hash = createHash("sha1").update(JSON.stringify([e, found.posts.map((p) => [p.id, p.updatedAt.getTime()]), blockedPosts.map((p) => p.id), [perms.accounts, perms.platforms, perms.editCaptions, perms.manageSchedules, perms.grants ?? null, who.once ?? null], e.action === "generate_captions" ? captionLanguageOf(who, e) : null, e.action === "redistribute" ? Math.floor(who.now.getTime() / 600_000) : 0])).digest("hex").slice(0, 24);
   // Written captions cost AI requests, so their key has no task in it: the same ask from two tabs is one writing.
-  const idemKey = isGenKind(e.action) ? `gen:${hash}` : `prev:${input.taskId ?? "-"}:${hash}`;
+  const writes = isGenKind(e.action) || e.action === "rewrite_captions";
+  const idemKey = writes ? `gen:${hash}` : `prev:${input.taskId ?? "-"}:${hash}`;
   let claim: AgentOperation | null = null;
-  if (isGenKind(e.action) && found.posts.length && !flagOff) {
+  if (writes && found.posts.length && !flagOff) {
     const taken = await claimWriting(who, input, idemKey, hash, found.posts.length);
     if ("say" in taken) return { ...none, say: taken.say };
     // The same request again is the same preview: the captions are not written (or charged) twice.
-    if ("prior" in taken) return { ...none, operationId: taken.prior.id, toChange: (await postCounts(taken.prior.id)).pending, reapprove: parse<ScopeJson>(taken.prior.scope, {}).reapprove ?? 0 };
+    if ("prior" in taken) {
+      const t = await postCounts(taken.prior.id);
+      return { ...none, operationId: taken.prior.id, toChange: t.pending, blocked: t.blocked, needsInput: t.needsInput, reapprove: parse<ScopeJson>(taken.prior.scope, {}).reapprove ?? 0 };
+    }
     claim = taken.op;
   }
   const claimed = claim?.id ?? null;
@@ -1077,7 +1369,12 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
           if (claimed) await dropClaim(claimed);
           throw err;
         })
-      : e.action === "repurpose_best"
+      : e.action === "rewrite_captions"
+        ? await rewriteRows(who, found.posts, blockedPosts, e, query, restricted).catch(async (err: unknown) => {
+            if (claimed) await dropClaim(claimed);
+            throw err;
+          })
+        : e.action === "repurpose_best"
         ? await bestDraftRows(who, found.posts, e)
         : {
             rows: isCaptionKind(e.action)
@@ -1090,7 +1387,9 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
                     ? [...retryRows(who, found.posts, query), ...blockedRetryRows(who, blockedPosts, query, restricted)]
                     : [],
           };
-  const rows = built.rows;
+  // R1628: a field outside this kind of change's contract is never offered, whatever built the row.
+  const rows = built.rows.map((r): Row => (r.status === "pending" || r.status === "flagged") && !mayWrite(e.action!, r.field, { withTags: e.withTags }) ? { ...r, status: "skipped", code: "contract_violation", reason: OUTSIDE_CONTRACT } : r);
+  const writing = rows.filter((r) => r.status === WRITING);
   // A post can have one allowed copy and one unlinked one: every post is checked, not only the fully blocked.
   const unlinked = unlinkedOf(who, [...found.posts, ...blockedPosts], query);
   const restrictedNames = unlinked.posts ? await restrictedLabels(who.ownerId, restricted) : [];
@@ -1126,6 +1425,8 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
       // R1574: what Review permissions lists and grants, and the numbers of the result contract (spec section 35).
       restricted: [...restricted].slice(0, 30).map(([id, r]) => ({ id, platform: r.platform, source: r.source })),
       flag: flagOff ? flag : null,
+      ...(who.once ? { once: who.once } : {}),
+      ...(e.withTags ? { withTags: true } : {}),
       destinations,
       restrictedDestinations,
       reapprove,
@@ -1136,7 +1437,7 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
     }),
     summary: (built.what ?? whatOf(e)).slice(0, 400),
     risk: riskOf(e.action, toChange) === "high" ? "high" : "reversible",
-    status: "preview",
+    status: writing.length ? "preparing" : "preview",
     matched,
     total: pending.length,
   };
@@ -1161,6 +1462,16 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
     await db.agentOperationChange.createMany({ data: rows.slice(i, i + 500).map((r, j) => ({ ...r, operationId: op.id, ownerId: who.ownerId, idx: i + j })) });
   }
   await recount(op.id);
+  if (writing.length) {
+    // R1628: the task points at its change before the writing starts, so a closed tab never loses it.
+    if (input.taskId) await db.agentTask.updateMany({ where: { id: input.taskId, ownerId: who.ownerId }, data: { operationId: op.id } });
+    const now = await writeMore(who.ownerId, op.id, { budgetMs: input.writeMs ?? WRITE_FIRST_MS });
+    const t = await postCounts(op.id);
+    if (now?.status === "preparing") return { ...none, operationId: op.id, toChange: 0, writing: { left: t.writing, ready: t.pending } };
+    if (now?.status !== "preview") return { ...none, operationId: op.id, toChange: 0, gone: true };
+    const ready = parse<ScopeJson>(now?.scope, {});
+    return { ...none, ...(ready.note ? { note: [none.note, ready.note].filter(Boolean).join(" ") } : {}), operationId: op.id, toChange: t.pending, blocked: t.blocked, cannotAnalyze: t.reasons.find((r) => r.code === "cannot_analyze")?.posts ?? 0, reapprove: ready.reapprove ?? 0 };
+  }
   await agentEvent(who.ownerId, { actorId: who.actorId, actor: "agent", type: "operation.preview", summary: `Preview ready: ${e.action} on ${found.posts.length} posts, ${pending.length} changes.`, data: { operationId: op.id, taskId: input.taskId, kind: e.action } });
   return { ...none, operationId: op.id, toChange };
 }
@@ -1255,7 +1566,7 @@ export async function spreadResult(ownerId: string, id: string): Promise<{ statu
  * R1574: `blocked` posts the agent may not change yet (access, an account to reconnect), `needsInput` posts waiting for
  * a decision (a time that has passed), `blockedRows` destinations held back by access, `reasons` posts per code.
  */
-type Tally = { pending: number; changed: number; already: number; flagged: number; skipped: number; conflicts: number; failed: number; pendingRows: number; appliedRows: number; failedRows: number; blocked: number; needsInput: number; blockedRows: number; reasons: Reason[] };
+type Tally = { pending: number; changed: number; already: number; flagged: number; skipped: number; conflicts: number; failed: number; pendingRows: number; appliedRows: number; failedRows: number; blocked: number; needsInput: number; blockedRows: number; writing: number; deselected: number; reasons: Reason[] };
 
 /**
  * Counts by post, read from the rows (never from a running total). Each post is counted once, by the row that
@@ -1265,7 +1576,7 @@ export async function postCounts(operationId: string): Promise<Tally> {
   const groups = await db.agentOperationChange.groupBy({ by: ["postId", "status", "code", "reason"], where: { operationId }, _count: { _all: true } });
   const byPost = new Map<string, Set<string>>();
   const codes = new Map<string, Set<OutcomeCode>>();
-  const t: Tally = { pending: 0, changed: 0, already: 0, flagged: 0, skipped: 0, conflicts: 0, failed: 0, pendingRows: 0, appliedRows: 0, failedRows: 0, blocked: 0, needsInput: 0, blockedRows: 0, reasons: [] };
+  const t: Tally = { pending: 0, changed: 0, already: 0, flagged: 0, skipped: 0, conflicts: 0, failed: 0, pendingRows: 0, appliedRows: 0, failedRows: 0, blocked: 0, needsInput: 0, blockedRows: 0, writing: 0, deselected: 0, reasons: [] };
   for (const g of groups) {
     const set = byPost.get(g.postId) ?? new Set<string>();
     set.add(g.status);
@@ -1287,11 +1598,13 @@ export async function postCounts(operationId: string): Promise<Tally> {
     const cs = codes.get(postId) ?? new Set<OutcomeCode>();
     if (s.has("conflict")) t.conflicts++;
     if (s.has("failed")) t.failed++;
+    else if (s.has(WRITING)) t.writing++;
     else if (s.has("pending")) t.pending++;
     else if (WAS_APPLIED.some((x) => s.has(x))) t.changed++;
     else if (cs.has("past_time") && s.has("flagged")) t.needsInput++;
     else if (s.has("flagged") && ![...cs].some((c) => BLOCKING.has(c))) t.flagged++;
     else if ([...cs].some((c) => BLOCKING.has(c))) t.blocked++;
+    else if (s.has(DESELECTED)) t.deselected++;
     else if (s.has("skipped") || s.has("conflict") || s.has("flagged")) t.skipped++;
     else t.already++;
     // Each post counted once per reason it carries, for the "why" answer and the card's reasons.
@@ -1355,6 +1668,12 @@ async function linesOf(ownerId: string, rows: AgentOperationChange[]): Promise<C
 
 type ScopeJson = {
   label?: string;
+  /** R1628: this task's one-time access, checked again when the change is written. */
+  once?: OnceGrant;
+  /** R1628: the creator asked for new hashtags along with the rewrite. */
+  withTags?: boolean;
+  /** R1628: what to say about a rewrite once its words are ready. */
+  note?: string;
   /** R1598: a caption rewrite; "all" = titles and hashtags too (the creator said what the video is). */
   rewrite?: "captions" | "all";
   tz?: string;
@@ -1423,18 +1742,21 @@ export async function operationView(ownerId: string, id: string): Promise<Operat
   const finished = FINISHED.includes(op.status);
   const pick = (status: string[], take: number) => db.agentOperationChange.findMany({ where: { operationId: op.id, status: { in: status } }, orderBy: { idx: "asc" }, take });
   // A preview shows what will change; a result shows what did, then what needs a look.
-  let examples = await pick(["pending"], 3);
+  let examples = await pick(["pending", ...(op.status === "preparing" ? [WRITING] : [])], 3);
   if (!examples.length) examples = await pick(WAS_APPLIED, 3);
   if (finished && examples.length < 3) examples = [...examples, ...(await pick(["failed", "conflict", "flagged"], 3 - examples.length))];
   // R1574: a preview shows what needs a decision or access too, so nothing held back is a surprise after the yes.
   if (op.status === "preview" && examples.length < 3) examples = [...examples, ...(await pick(["flagged", "skipped"], 3 - examples.length))];
-  const counts: OperationCounts = { posts: op.matched, total: op.total, done: Math.max(0, op.total - t.pendingRows), pending: t.pending, changed: t.changed, already: t.already, flagged: t.flagged, skipped: t.skipped, failed: t.failed, blocked: t.blocked, needsInput: t.needsInput };
+  const counts: OperationCounts = { posts: op.matched, total: op.total, done: Math.max(0, op.total - t.pendingRows), pending: t.pending, changed: t.changed, already: t.already, flagged: t.flagged, skipped: t.skipped, failed: t.failed, blocked: t.blocked, needsInput: t.needsInput, ...(t.writing ? { writing: t.writing } : {}), ...(t.deselected ? { deselected: t.deselected } : {}) };
   // A post the creator chose to keep as it was is not something left undone.
   const kept = t.reasons.find((r) => r.code === "kept_original")?.posts ?? 0;
-  const base = outcomeOf(op.status, { ...t, skipped: Math.max(0, t.skipped - kept) });
+  // R1628: captions still being written, or left out by the creator on a preview, are work that waits, not a result.
+  const waiting = !finished && (op.status === "preparing" || t.writing > 0 || t.deselected > 0);
+  const base = waiting ? "pending" : outcomeOf(op.status, { ...t, skipped: Math.max(0, t.skipped - kept) });
   // R1588: a spread whose calendar still breaks the rhythm (or lost a post) afterwards is never "Completed".
   const v = scope.verify;
-  const outcome = v && (v.remainingConflicts > 0 || v.lost > 0 || v.duplicated > 0) && (base === "completed" || base === "no_changes") ? "partial" : base;
+  // R1628: nor is a change that left a copy of a post alone (an account the agent may not use): the title says it as the task does.
+  const outcome = op.status === "partial" && base === "completed" ? "partial" : v && (v.remainingConflicts > 0 || v.lost > 0 || v.duplicated > 0) && (base === "completed" || base === "no_changes") ? "partial" : base;
   const canUndo = finished && UNDOABLE.has(op.kind) && t.appliedRows > 0;
   const canRetry = finished && t.failedRows > 0;
   const restricted = t.blocked || t.blockedRows ? await restrictedAccounts(ownerId, scope) : [];
@@ -1452,7 +1774,7 @@ export async function operationView(ownerId: string, id: string): Promise<Operat
     platforms: scope.platforms ?? [],
     accounts: scope.accounts ?? [],
     accountIds: Array.isArray(scope.accountIds) ? scope.accountIds.filter((x): x is string => typeof x === "string") : [],
-    unchanged: UNCHANGED[op.kind === "generate_captions" && scope.rewrite ? (scope.rewrite === "all" ? "rewrite_all" : "rewrite_captions") : isCaptionKind(op.kind) ? "caption" : op.kind] ?? [],
+    unchanged: UNCHANGED[op.kind === "rewrite_captions" ? (scope.withTags ? "rewrite_tags" : "rewrite") : op.kind === "generate_captions" && scope.rewrite ? (scope.rewrite === "all" ? "rewrite_all" : "rewrite_captions") : isCaptionKind(op.kind) ? "caption" : op.kind] ?? [],
     examples: await linesOf(ownerId, examples),
     canUndo,
     canRetry,
@@ -1477,22 +1799,24 @@ export async function operationView(ownerId: string, id: string): Promise<Operat
     auto: op.autoApproved,
     undoable: UNDOABLE.has(op.kind),
     reapprove: scope.reapprove ?? 0,
+    editable: op.status === "preview" && isWordKind(op.kind),
+    rev: op.updatedAt.toISOString(),
     createdAt: op.createdAt.toISOString(),
     finishedAt: op.finishedAt?.toISOString() ?? null,
   };
 }
 
 export type ChangeFilter = "all" | "changed" | "problems" | "pending";
-const FILTER: Record<ChangeFilter, string[] | null> = { all: null, changed: WAS_APPLIED, problems: ["failed", "conflict", "flagged", "skipped", "undo_conflict", "undo_skipped"], pending: ["pending"] };
+const FILTER: Record<ChangeFilter, string[] | null> = { all: null, changed: WAS_APPLIED, problems: ["failed", "conflict", "flagged", "skipped", "undo_conflict", "undo_skipped"], pending: ["pending", "writing", "deselected"] };
 
 /** The rows of one operation, a page at a time: the "Review posts" and "View updated posts" lists. */
-export async function listChanges(ownerId: string, operationId: string, opts: { filter?: ChangeFilter; cursor?: number | null; take?: number } = {}): Promise<{ lines: ChangeLine[]; next: number | null }> {
+export async function listChanges(ownerId: string, operationId: string, opts: { filter?: ChangeFilter; platform?: Platform; cursor?: number | null; take?: number } = {}): Promise<{ lines: ChangeLine[]; next: number | null }> {
   const op = await db.agentOperation.findFirst({ where: { id: operationId, ownerId }, select: { id: true } });
   if (!op) throw new HttpError(404, "That change isn't there any more.", "NOT_FOUND");
   const take = Math.min(Math.max(opts.take ?? 30, 1), 100);
   const status = FILTER[opts.filter ?? "all"];
   const rows = await db.agentOperationChange.findMany({
-    where: { operationId: op.id, ...(status ? { status: { in: status } } : {}), ...(opts.cursor != null ? { idx: { gt: opts.cursor } } : {}) },
+    where: { operationId: op.id, ...(status ? { status: { in: status } } : {}), ...(opts.platform ? { platform: opts.platform } : {}), ...(opts.cursor != null ? { idx: { gt: opts.cursor } } : {}) },
     orderBy: { idx: "asc" },
     take: take + 1,
   });
@@ -1520,11 +1844,14 @@ async function syncTask(op: OpRef, status: string, error: string | null = null):
  * The creator said yes to exactly this preview. One monthly agent task is held here (not when the question was
  * asked) and given back if nothing changes. Saying yes twice is the same yes.
  */
-export async function approveOperation(who: Who, id: string, opts: { confirmed?: boolean } = {}): Promise<AgentOperation> {
+export async function approveOperation(who: Who, id: string, opts: { confirmed?: boolean; /** R1628: the version of the preview the person was looking at (OperationView.rev). */ rev?: string | null } = {}): Promise<AgentOperation> {
   const op = await db.agentOperation.findFirst({ where: { id, ownerId: who.ownerId } });
   if (!op) throw new HttpError(404, "That change isn't there any more.", "NOT_FOUND");
   if (op.status === "superseded") throw new HttpError(409, "This preview was replaced by a newer one. Approve the newest preview instead.", "STALE_PREVIEW");
+  if (op.status === "preparing") throw new HttpError(409, "The new captions are still being written. Approve them when they are ready.", "NOT_READY");
   if (op.status !== "preview") return op;
+  // R1628: the yes is for what was on the screen. A caption edited or left out since (another tab) is looked at first.
+  if (opts.rev && opts.rev !== op.updatedAt.toISOString()) throw new HttpError(409, "These changes were edited after you opened them. Check them again, then approve.", "CHANGED");
   // R1575: the yes applies the rows pending now, not the stored total (a past-time decision may have just moved some).
   const total = await db.agentOperationChange.count({ where: { operationId: op.id, status: "pending" } });
   if (total <= 0) throw new HttpError(409, "There is nothing to change in this preview.", "NOTHING_TO_DO");
@@ -1539,7 +1866,7 @@ export async function approveOperation(who: Who, id: string, opts: { confirmed?:
   }
   const held = await reserveAgentRun(who.ownerId, `op:${op.id}`, who.now);
   if (!held.ok) throw new HttpError(402, held.reason ?? "You've used all your agent tasks this month.", "AGENT_RUNS_USED_UP", { feature: "agent", upgrade: "/billing" });
-  const n = await db.agentOperation.updateMany({ where: { id: op.id, status: "preview" }, data: { status: "approved", approvedAt: new Date(), approvedById: who.actorId, total } });
+  const n = await db.agentOperation.updateMany({ where: { id: op.id, status: "preview", ...(opts.rev ? { updatedAt: op.updatedAt } : {}) }, data: { status: "approved", approvedAt: new Date(), approvedById: who.actorId, total } });
   if (n.count) {
     await syncTask(op, "approved");
     await agentEvent(who.ownerId, { actorId: who.actorId, actor: "creator", type: "operation.approved", summary: `Approved: ${op.kind}, ${total} changes.`, data: { operationId: op.id, taskId: op.taskId, kind: op.kind } });
@@ -1655,6 +1982,30 @@ async function offSchedule(user: SessionUser, ownerId: string, postId: string): 
   return { status: "applied" };
 }
 
+/** What the agent may do right now, for the change being written. */
+type MayNow = { withTags: boolean; barred: (postId: string, rows: AgentOperationChange[]) => Promise<AgentOperationChange[]> };
+
+/** R1628: access taken back between the yes and the write stops the write: the row says so and can be granted again. */
+async function mayNow(op: AgentOperation): Promise<MayNow> {
+  const scope = parse<ScopeJson>(op.scope, {});
+  const permissions = (await getAgentSettings(op.ownerId)).permissions;
+  const perm = permOf(op.kind);
+  const once = scope.once?.op === perm ? scope.once : null;
+  const flag = FLAG_OF(op.kind);
+  const flagOff = !!flag && permissions[flag] === false && !once?.flag;
+  const ok = (a: { id: string | null; platform: string }) => agentMayDo(null, permissions, a, perm, once);
+  return {
+    withTags: !!scope.withTags,
+    barred: async (postId, rows) => {
+      if (flagOff) return rows;
+      if (rows.every((r) => r.accountId || r.targetId)) return rows.filter((r) => !ok({ id: r.accountId, platform: r.platform ?? "" }));
+      // A date or a status belongs to the whole post, so every destination of it has to be allowed.
+      const targets = await db.postTarget.findMany({ where: { postId, post: { userId: op.ownerId } }, select: { socialAccountId: true, platform: true } });
+      return targets.every((t) => ok({ id: t.socialAccountId, platform: t.platform })) ? [] : rows;
+    },
+  };
+}
+
 /** The draft an approved "best post" operation makes: the Vault's own repost (one new draft, never a publish). */
 async function makeDraft(user: SessionUser, op: AgentOperation, postId: string, rows: AgentOperationChange[]): Promise<void> {
   const accountIds = [...new Set(rows.flatMap((r) => (r.accountId ? [r.accountId] : [])))];
@@ -1680,7 +2031,14 @@ async function makeDraft(user: SessionUser, op: AgentOperation, postId: string, 
   }
 }
 
-async function applyPost(user: SessionUser, op: AgentOperation, postId: string, rows: AgentOperationChange[]): Promise<void> {
+async function applyPost(user: SessionUser, op: AgentOperation, postId: string, all: AgentOperationChange[], may: MayNow): Promise<void> {
+  // R1628: the contract and the permissions are read again where the write happens, not only where it was shown.
+  const inside = all.filter((r) => mayWrite(op.kind, r.field, { withTags: may.withTags }));
+  await mark(all.filter((r) => !inside.includes(r)), { status: "skipped", code: "contract_violation", reason: OUTSIDE_CONTRACT });
+  const barred = await may.barred(postId, inside);
+  await mark(barred, { status: "skipped", code: "blocked_agent_permission", reason: MSG.targetOffLimits });
+  const rows = inside.filter((r) => !barred.includes(r));
+  if (!rows.length) return;
   if (isWordKind(op.kind)) return applyWords(user, op.ownerId, postId, rows);
   if (op.kind === "repurpose_best") return makeDraft(user, op, postId, rows);
   if (isMoveKind(op.kind)) {
@@ -1750,7 +2108,7 @@ async function finish(op: AgentOperation, cancelled: boolean): Promise<AgentOper
   const t = await recount(op.id);
   const leftOver = !!checked && (checked.remainingConflicts > 0 || checked.lost > 0 || checked.duplicated > 0);
   // R1574: posts held back by access or waiting for a decision make the result partial, never "completed".
-  const status = cancelled ? "cancelled" : t.failed > 0 ? (t.appliedRows > 0 ? "partial" : "failed") : t.conflicts > 0 || t.blockedRows > 0 || t.needsInput > 0 || leftOver ? "partial" : "completed";
+  const status = cancelled ? "cancelled" : t.failed > 0 ? (t.appliedRows > 0 ? "partial" : "failed") : t.conflicts > 0 || t.blockedRows > 0 || t.needsInput > 0 || leftOver || (op.kind === "rewrite_captions" && t.skipped > 0) ? "partial" : "completed";
   await db.agentOperation.updateMany({ where: { id: op.id }, data: { status, finishedAt: new Date(), leaseUntil: null } });
   // Nothing was ever changed: the monthly task this held goes back. A change that was applied and then undone, or a
   // retry that failed again after other posts were changed, did real work and keeps it.
@@ -1798,6 +2156,7 @@ export async function runOperation(ownerId: string, id: string, opts: { budgetMs
       await db.agentOperationChange.updateMany({ where: { operationId: id, status: "pending" }, data: { status: "skipped", reason: "The person who started this no longer has access to this workspace." } });
       return await finish(op, false);
     }
+    const may = await mayNow(op);
     for (;;) {
       const first = await db.agentOperationChange.findMany({ where: { operationId: id, status: "pending" }, orderBy: { idx: "asc" }, take: BATCH, select: { postId: true } });
       if (!first.length) return await finish(op, false);
@@ -1807,7 +2166,7 @@ export async function runOperation(ownerId: string, id: string, opts: { budgetMs
       const groups = postIds.map((postId) => ({ postId, rows: rows.filter((r) => r.postId === postId) }));
       await pool(groups, CONCURRENCY, async (g) => {
         try {
-          await applyPost(user, op, g.postId, g.rows);
+          await applyPost(user, op, g.postId, g.rows, may);
         } catch (e) {
           console.error("[agent bulk] post", e);
           // Whatever is still pending for this post failed; rows already marked keep their result.
@@ -1833,9 +2192,10 @@ export async function runOperation(ownerId: string, id: string, opts: { budgetMs
 export async function cancelOperation(who: Pick<Who, "ownerId" | "actorId">, id: string): Promise<AgentOperation> {
   const op = await db.agentOperation.findFirst({ where: { id, ownerId: who.ownerId } });
   if (!op) throw new HttpError(404, "That change isn't there any more.", "NOT_FOUND");
-  if (op.status === "preview") {
-    const n = await db.agentOperation.updateMany({ where: { id, status: "preview" }, data: { status: "cancelled", finishedAt: new Date(), idemKey: null } });
+  if (op.status === "preview" || op.status === "preparing") {
+    const n = await db.agentOperation.updateMany({ where: { id, status: { in: ["preview", "preparing"] } }, data: { status: "cancelled", finishedAt: new Date(), idemKey: null, leaseUntil: null } });
     if (n.count) {
+      await db.agentOperationChange.updateMany({ where: { operationId: id, status: WRITING }, data: { status: "skipped", code: "cancelled", reason: MSG.cancelled } });
       await syncTask(op, "cancelled");
       await agentEvent(who.ownerId, { actorId: who.actorId, actor: "creator", type: "operation.cancelled", summary: `Cancelled before approval: ${op.kind}.`, data: { operationId: op.id, taskId: op.taskId, kind: op.kind } });
     }
@@ -2047,8 +2407,9 @@ export async function undoOperation(who: Who, id: string, opts: { platforms?: Pl
  */
 export async function sweepOperations(now: Date, deadline: number): Promise<number> {
   await db.agentOperation
-    .updateMany({ where: { status: "preparing", createdAt: { lt: new Date(now.getTime() - PREPARING_MAX_MS) } }, data: { status: "superseded", idemKey: null } })
+    .updateMany({ where: { status: "preparing", kind: { not: "rewrite_captions" }, createdAt: { lt: new Date(now.getTime() - PREPARING_MAX_MS) } }, data: { status: "superseded", idemKey: null } })
     .catch((e) => console.error("[agent bulk] sweep claims", e instanceof Error ? e.message : e));
+  await sweepRewrites(now, deadline).catch((e) => console.error("[agent bulk] sweep rewrites", e instanceof Error ? e.message : e));
   const due = await db.agentOperation.findMany({
     where: { status: { in: ["approved", "executing", "verifying"] }, updatedAt: { lt: new Date(now.getTime() - 20_000) }, OR: [{ leaseUntil: null }, { leaseUntil: { lt: now } }] },
     orderBy: { updatedAt: "asc" },

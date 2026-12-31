@@ -6,6 +6,7 @@ import { z } from "zod";
 import { PLATFORMS } from "../domain";
 import { zoneParts } from "../retention/core";
 import { CAPTION_LANGUAGES } from "../ai/adapt-core";
+import { OP_PERMS } from "./operations-core";
 import { CAPTION_ACTIONS } from "./task-core";
 import { AUTONOMY, DEFAULT_PERMISSIONS, MESSAGE_CATEGORIES, REPLY_MODES, type AgentHours, type AgentPermissions, type AgentPrefs, type AgentSettingsView, type Autonomy } from "./types";
 
@@ -22,6 +23,7 @@ export const PermissionsInput = z.object({
   replyCategories: z.array(z.enum(MESSAGE_CATEGORIES)).max(MESSAGE_CATEGORIES.length),
   editCaptions: z.boolean(),
   manageSchedules: z.boolean(),
+  grants: z.record(z.string().min(1).max(64), z.array(z.enum(OP_PERMS)).min(1).max(OP_PERMS.length)).refine((g) => Object.keys(g).length <= 100, "Too many accounts.").optional(),
 });
 
 export const HoursInput = z
@@ -86,7 +88,7 @@ export function parsePermissions(raw: string | null | undefined): AgentPermissio
   const shape = PermissionsInput.shape;
   for (const k of Object.keys(shape) as (keyof AgentPermissions)[]) {
     const r = shape[k].safeParse((o as Record<string, unknown>)[k]);
-    if (r.success) (out as Record<string, unknown>)[k] = r.data;
+    if (r.success && r.data !== undefined) (out as Record<string, unknown>)[k] = r.data;
   }
   return out;
 }

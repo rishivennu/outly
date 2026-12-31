@@ -12,7 +12,8 @@ import { FIT_LABEL, useFitRow } from "@/lib/client/fit-row";
 import { cn } from "@/lib/utils";
 import { T } from "@/lib/motion/tokens";
 import { AnimatedTabIndicator } from "@/components/ui/easy/AnimatedTabs";
-import { activeTab, platformTabs, viewHref, VIEWS, withView, type LinkState, type PlatformTab, type ViewId } from "@/lib/analytics/nav-core";
+import { activeTab, LIVE_HREF, LIVE_LABEL, platformTabs, viewHref, VIEWS, withView, type LinkState, type PlatformTab, type ViewId } from "@/lib/analytics/nav-core";
+import { useLiveOn } from "@/lib/client/live-board";
 
 const VIEW_ICON: Record<ViewId, ReactNode> = {
   overview: <LayoutDashboard className="h-4 w-4" aria-hidden="true" />,
@@ -23,6 +24,19 @@ const VIEW_ICON: Record<ViewId, ReactNode> = {
 };
 
 type Tab = { key: string; href: string; label: string; icon: ReactNode; active: boolean; view: ViewId | null; platform?: Platform; state?: PlatformTab["state"] };
+
+/**
+ * R1629: the Live Counts tab's dot. It pulses only while this tab holds an open stream of new numbers (the page sets
+ * that), so it never claims to be live when it is not. currentColor: lime on the bar, dark on the chosen lime pill.
+ */
+function LiveDot({ on }: { on: boolean }) {
+  return (
+    <span className="relative grid h-4 w-4 place-items-center" aria-hidden="true">
+      {on && <span className="absolute h-2.5 w-2.5 animate-ping rounded-full bg-current opacity-60 motion-reduce:hidden" />}
+      <span className="relative h-2 w-2 rounded-full bg-current" />
+    </span>
+  );
+}
 
 /** A linked platform whose accounts all need a sign-in again says so in words for screen readers and with an icon (never colour alone). */
 function StateMark({ state, active }: { state?: PlatformTab["state"]; active?: boolean }) {
@@ -48,7 +62,12 @@ function useTabs(links: Partial<Record<Platform, LinkState>>) {
   const live = useLivePlatforms();
   const at = activeTab(path, params?.get("view") ?? null);
   const current = at?.kind === "platform" && (live as readonly string[]).includes(at.platform) ? (at.platform as Platform) : null;
-  const tabs: Tab[] = VIEWS.map((v) => ({ key: v.id, href: viewHref(v.id), label: v.label, icon: VIEW_ICON[v.id], active: at?.kind === "view" && at.id === v.id, view: v.id }));
+  const liveOn = useLiveOn();
+  const isLive = at?.kind === "live";
+  const views: Tab[] = VIEWS.map((v) => ({ key: v.id, href: viewHref(v.id), label: v.label, icon: VIEW_ICON[v.id], active: at?.kind === "view" && at.id === v.id, view: v.id }));
+  // R1629: Live Counts sits right after the Overview. It is its own page, so `view` is null and it never swaps in place.
+  const liveTab: Tab = { key: "live", href: LIVE_HREF, label: LIVE_LABEL, icon: <span className={isLive ? undefined : "text-lime-ink"}><LiveDot on={liveOn} /></span>, active: isLive, view: null };
+  const tabs: Tab[] = [views[0], liveTab, ...views.slice(1)];
   const plats: Tab[] = platformTabs(live, links, current).map((t) => ({ key: t.platform, href: t.href, label: PLATFORM_META[t.platform].name, icon: <PlatformOrb platform={t.platform} size={22} />, platform: t.platform, active: at?.kind === "platform" && at.platform === t.platform, view: null, state: t.state }));
   // R1458: tracked short links keep their own tab, after the platforms.
   const extra: Tab[] = [{ key: "links", href: "/analytics/links", label: "Links", icon: <Link2 className="h-4 w-4" aria-hidden="true" />, active: at?.kind === "links", view: null }];

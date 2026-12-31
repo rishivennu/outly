@@ -101,7 +101,7 @@ describe("R1595 scheduled destinations", () => {
     await post(c, at(4), [{ platform: "instagram", status: "pending", account: null }]);
     const page = await svc.scheduledTargets(q(c, { accountIds: [c.ig.id], to: at(24) }), { now: NOW });
     expect(page.rows.map((r) => r.postId)).toEqual([mine.id]);
-    expect(page.restricted).toEqual([{ accountId: c.yt.id, handle: "@mayatube", count: 2 }]);
+    expect(page.restricted).toEqual([{ accountId: c.yt.id, handle: "@mayatube", platform: "youtube", count: 2 }]);
     expect(page.unlinked).toBe(1);
     // A member limited to Instagram never hears about the YouTube account.
     const member = await svc.scheduledTargets(q(c, { scope: [c.ig.id], accountIds: [c.ig.id], to: at(24) }), { now: NOW });

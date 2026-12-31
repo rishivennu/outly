@@ -30,12 +30,14 @@ export function applyPatch(s: TaskState, patch: StatePatch): TaskState {
 export function nextState(prev: TaskState | null, r: { objective: Objective | null; patch: StatePatch; kind: string }, exec: Entities | null, now: Date, correlationId?: string): TaskState {
   const base = prev ?? emptyTaskState(now);
   const fresh = r.kind === "new" && r.objective !== base.objective;
-  let s: TaskState = fresh ? { ...emptyTaskState(now), turn: base.turn } : { ...base };
+  // R1628: a list in between never forgets what was wanted of the captions, nor why the last ask failed.
+  let s: TaskState = fresh ? { ...emptyTaskState(now), turn: base.turn, ...(base.wish ? { wish: base.wish } : {}), ...(base.lastFail ? { lastFail: base.lastFail } : {}) } : { ...base };
   if (fresh) s = { ...s, objective: r.objective };
   else if (r.objective) s.objective = r.objective;
   s = applyPatch(s, { ...r.patch, objective: undefined });
   if (exec) {
     s.exec = exec as unknown as Record<string, unknown>;
+    if (exec.action === "rewrite_captions" || exec.action === "generate_captions") s.wish = s.exec;
     // The scope is read back from what will run, so the state never disagrees with the tools.
     s.platforms = exec.platforms?.length ? exec.platforms : undefined;
     s.accountRefs = exec.accountNames?.length ? exec.accountNames.map((t) => ({ kind: "handle" as const, text: t })) : undefined;
@@ -55,6 +57,12 @@ export const withResolution = (s: TaskState, resolved: Resolution): TaskState =>
 
 export const withResult = (s: TaskState, lastResult: OutcomeSummary, ids?: { postIds?: string[]; targetIds?: string[]; pendingApprovalOpId?: string | null }): TaskState =>
   clean({ ...s, lastResult, ...(ids?.postIds ? { postIds: ids.postIds.slice(0, 2000) } : {}), ...(ids?.targetIds ? { targetIds: ids.targetIds.slice(0, 2000) } : {}), ...(ids?.pendingApprovalOpId !== undefined ? { pendingApprovalOpId: ids.pendingApprovalOpId } : {}) });
+
+/** R1628: what stopped the last request, or nothing once one went through. */
+export function withFail(s: TaskState, text: string | null, now: Date): TaskState {
+  const { lastFail: _was, ...rest } = s;
+  return clean(text ? { ...rest, lastFail: { text: text.slice(0, 1200), at: now.toISOString() } } : rest);
+}
 
 /** Drops undefined keys and anything the schema would refuse, so what is stored always parses back. */
 function clean(s: TaskState): TaskState {

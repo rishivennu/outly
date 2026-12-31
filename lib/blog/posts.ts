@@ -389,7 +389,7 @@ export async function regenerateSection(admin: AdminSession, id: string, heading
     .map((p) => p.text)
     .join("\n\n")
     .slice(0, 8000)}\n\nNo invented numbers, studies, quotes or customer stories. No emoji, no em dashes.\nJSON: {"markdown":string}`;
-  const { data } = await blogJson<{ markdown: string }>(`You are an experienced creator strategist editing Outlly's blog. Answer only with JSON.`, prompt, { maxTokens: 3000, reasoning: true, temperature: 0.7, timeoutMs: 55_000 });
+  const { data } = await blogJson<{ markdown: string }>(`You are an experienced creator strategist editing Outlly's blog. Answer only with JSON.`, prompt, { maxTokens: 3000, temperature: 0.7, timeoutMs: 55_000 });
   const md = String(data?.markdown ?? "").trim().replace(/\u2014/g, ", ");
   if (countWords(md) < 30) throw new JobError("The rewrite came back too short. Try again.", 502);
   const next = md.startsWith("## ") ? md : `## ${parts[i].heading}\n\n${md}`;

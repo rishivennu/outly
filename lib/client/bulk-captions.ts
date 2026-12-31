@@ -1,7 +1,7 @@
 import { ApiError } from "./api";
 import { PLATFORM_META, platformLength, type Platform } from "../domain";
 import type { BulkPlatformCopy } from "../posts/bulk";
-import { creatorDetection, detectLanguage, emptyMulti, mainLanguage, mainMismatch, needsPick, planVersions, speechOf, splitStory, VERSION_MAX, type CaptionPlan, type Detection, type Merged, type MultiMeta, type Version } from "../captions/multilingual-core";
+import { creatorDetection, detectLanguage, emptyMulti, mainLanguage, mainMismatch, planMain, planNeedsPick, planVersions, speechOf, splitStory, VERSION_MAX, wrongLanguage, type CaptionPlan, type Detection, type Merged, type MultiMeta, type Version } from "../captions/multilingual-core";
 import { copyFor, mergeRoomFor } from "../captions/post-captions-core";
 import { langKey } from "../captions/languages";
 
@@ -324,14 +324,16 @@ async function versionsFor(
   const det = o.pick ? creatorDetection(o.pick, heardDet) : heardDet;
   const ml: MultiMeta = { ...emptyMulti(), det, pick: o.pick ?? "", mode: o.plan.mode, custom: o.plan.custom ?? "" };
   // R1607 (L3): unsure = nothing is written in a language; the row asks, and its unused ticket waits for the pick.
-  if (needsPick(det, o.pick)) return o.ticket ? { ...ml, ticket: o.ticket } : ml;
-  const lang = mainLanguage(det, o.pick);
+  if (planNeedsPick(o.plan, det, o.pick)) return o.ticket ? { ...ml, ticket: o.ticket } : ml;
+  // R1628: "Tenglish only" is written in Tenglish whatever the video speaks.
+  const only = o.plan.mode === "only";
+  const lang = planMain(o.plan, det, o.pick);
   const langs = planVersions(o.plan, lang);
   // The words are the main version only when they are in its language (a picked language they are not in is written too).
   const wordsLang = textDet && textDet.status !== "no_speech" ? mainLanguage(textDet) : "";
   const mainV: Version = { lang, text: main.text.slice(0, VERSION_MAX), tags: main.tags };
   // R1607 (P0-3): a sure Telugu video whose watch wrote English must not store that English as the Telugu version.
-  const fits = !mainMismatch(lang, mainV.text) && (!o.pick || !wordsLang || wordsLang === lang);
+  const fits = only ? !wrongLanguage(lang, mainV.text) && (!wordsLang || wordsLang === lang) : !mainMismatch(lang, mainV.text) && (!o.pick || !wordsLang || wordsLang === lang);
   if (fits) ml.versions[lang] = { text: mainV.text, tags: mainV.tags ?? "", edited: false };
   if ((fits && langs.length < 2) || !mainV.text) return ml;
   const got = await withRetries(
@@ -397,7 +399,7 @@ export async function rowVersions(
   const heard = o.ml?.det ? { det: o.ml.det, heard: "" } : null;
   const ml = await versionsFor({ plan: o.plan, story: o.story, seen: o.seen, ticket: o.ml?.ticket, heard, places: o.places, copy, pick: o.pick }, deps as GenDeps, signal, { signal, ...(deps.wait ? { wait: deps.wait } : {}) });
   // R1607 (M2): a failed versions call must not replace the row's versions with fewer; the row keeps what it had.
-  const langs = planVersions(o.plan, mainLanguage(ml.det, o.pick));
+  const langs = planVersions(o.plan, planMain(o.plan, ml.det, o.pick));
   if (langs.some((l) => !ml.versions[l]?.text.trim())) throw new Error("The captions didn't come out right. Try again.");
   return { ml, copy };
 }

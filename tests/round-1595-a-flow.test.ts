@@ -60,7 +60,7 @@ describe("R1595 lane A: routed turns through sendMessage", () => {
     expect([a.run, a.task!.status, a.task!.action]).toEqual([null, "completed", "list"]);
     const cardA = a.task!.cards!.scheduled!;
     expect(cardA.total).toBe(15);
-    expect(cardA.restricted).toEqual([{ accountId: S.acc.curious.id, handle: expect.stringContaining("brightpixel_studio"), count: 45 }]);
+    expect(cardA.restricted).toEqual([{ accountId: S.acc.curious.id, handle: expect.stringContaining("brightpixel_studio"), count: 45, platform: "instagram", reason: "not_allowed" }]);
     expect(a.task!.cards!.diagnostics?.objective).toBe("retrieve_scheduled");
     expect((await stateOf(conv)).objective).toBe("retrieve_scheduled");
 
@@ -72,10 +72,10 @@ describe("R1595 lane A: routed turns through sendMessage", () => {
     const sb = await stateOf(conv);
     expect([sb.objective, sb.platforms]).toEqual(["retrieve_scheduled", ["instagram"]]);
 
-    // Held: connected but not granted. Said with the fix, nothing runs, no task, no run.
+    // Held: connected but not granted. R1628: the list waits on its own access card; no run.
     const c = await send(me, conv, "On brightpixl_studio");
-    expect([c.run, c.task ?? null]).toEqual([null, null]);
-    expect(c.reply!.text).toContain("isn't allowed");
+    expect([c.run, c.task?.status, c.task?.access?.op]).toEqual([null, "needs_permission", "read"]);
+    expect(c.reply!.text).toContain("I need permission to see posts on @brightpixel_studio");
     expect(c.reply!.data?.accounts?.map((x) => [x.id, x.action])).toEqual([[S.acc.curious.id, "grant_access"]]);
     const sc = await stateOf(conv);
     expect([sc.objective, sc.platforms, sc.lastResult?.status]).toEqual(["retrieve_scheduled", ["instagram"], "blocked"]);

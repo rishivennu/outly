@@ -114,14 +114,14 @@ describe("caption summary", () => {
 
 describe("account chips", () => {
   test("connected but not allowed: Grant Access, and never 'disconnected'", () => {
-    const c = accountChip(acct({ state: "not_selected" }), label)!;
+    const c = accountChip(acct({ state: "agent_denied" }), label)!;
     expect(c).toMatchObject({ action: "grant_access", label: "Grant Access", href: null });
     expect(c.text).toBe("@brightpixel_studio on Instagram is connected, but the agent isn't allowed to use it yet.");
     expect(c.text).not.toMatch(/disconnect/i);
   });
 
   test("Select Account when the server asks for the composer pick", () => {
-    expect(accountChip(acct({ state: "not_selected", action: "select_account" }), label)).toMatchObject({ label: "Select Account", href: null });
+    expect(accountChip(acct({ state: "agent_denied", action: "select_account" }), label)).toMatchObject({ label: "Select Account", href: null });
   });
 
   test("needs reconnect goes to that platform's connect flow; not connected goes to Accounts", () => {
@@ -141,7 +141,7 @@ describe("account chips", () => {
     expect(resolutionView(amb, label).choices.map((c) => c.say)).toEqual(["On @brand_main", "On @second_ig"]);
     const none: Resolution = { status: "unresolved", accounts: [], candidates: [acct({ handle: "brand_main" })], refs: [{ kind: "handle", text: "zzz" }] };
     expect(resolutionView(none, label).notes[0]).toBe("I couldn't find that account. Closest: @brand_main.");
-    const r: Resolution = { status: "resolved", accounts: [acct({ state: "not_selected" })], restricted: [acct({ state: "not_selected" }), acct({ id: "a3", handle: "juzt_x", state: "not_connected" })], refs: [{ kind: "attached" }] };
+    const r: Resolution = { status: "resolved", accounts: [acct({ state: "agent_denied" })], restricted: [acct({ state: "agent_denied" }), acct({ id: "a3", handle: "juzt_x", state: "not_connected" })], refs: [{ kind: "attached" }] };
     expect(resolutionView(r, label).chips.map((c) => c.key)).toEqual(["a2:grant_access", "a3:connect"]);
     expect(resolutionView(null, label)).toEqual({ notes: [], chips: [], choices: [] });
   });
@@ -150,13 +150,13 @@ describe("account chips", () => {
 describe("diagnostics", () => {
   test("objective, accounts + states, filters, counts and correlation id; no caption text", () => {
     const rows = diagnosticsRows(
-      { objective: "retrieve_scheduled", accounts: [acct({ state: "not_selected" })], filters: { platforms: ["instagram"], range: null }, counts: { inspected: 45, restricted: 45 }, correlationId: "cid-12345678", route: { kind: "refine", source: "rules", confidence: 0.9 } },
+      { objective: "retrieve_scheduled", accounts: [acct({ state: "agent_denied" })], filters: { platforms: ["instagram"], range: null }, counts: { inspected: 45, restricted: 45 }, correlationId: "cid-12345678", route: { kind: "refine", source: "rules", confidence: 0.9 } },
       label,
     );
     const by = Object.fromEntries(rows.map((r) => [r.key, r.value]));
     expect(by.objective).toBe("retrieve scheduled");
     expect(by.route).toBe("refine by rules (90%)");
-    expect(by.accounts).toBe("@brightpixel_studio (Instagram): Not allowed for the agent");
+    expect(by.accounts).toBe("@brightpixel_studio (Instagram): Permission required");
     expect(by.filters).toBe("platforms Instagram; all upcoming");
     expect(by.counts).toBe("inspected 45, restricted 45");
     expect(by.correlation).toBe("cid-12345678");

@@ -24,6 +24,15 @@ const audienceBlock = (cfg: BlogConfig) => `Audience: ${cfg.audience}\nTone: ${c
 
 // ---------------------------------------------------------------- topic
 
+/** One stage is one request: the second ask only gets what the first left of this, and is skipped when that is too little. */
+const TOPIC_BUDGET_MS = 50_000;
+const TOPIC_MIN_MS = 12_000;
+
+/**
+ * R1627: when every idea is too close to an earlier article, the writer is asked once more with its refused ideas named.
+ * It tends to hand back entries of the very list it must avoid, more often as that list grows (12-26 and 12-28 ended
+ * here with no article).
+ */
 export async function stageTopic(cfg: BlogConfig, memory: TopicMemory[], hint: string): Promise<TopicStageOut> {
   const used = memory.length ? memory.map((m) => `- "${m.topic}" (keyword: ${m.primaryKeyword}; intent: ${m.searchIntent}; ${m.status})`).join("\n") : "- none yet";
   const prompt = `${audienceBlock(cfg)}
@@ -38,11 +47,21 @@ Propose 5 candidates. Score each 0-100 on: how often the problem occurs, how pai
 Then choose ONE (index into candidates) and say why in one sentence.
 
 JSON: {"candidates":[{"topic":string,"problem":string,"primaryKeyword":string,"searchIntent":"informational"|"commercial"|"navigational"|"transactional","category":string,"score":number,"basis":string}],"chosen":number,"reason":string}`;
-  const { data } = await blogJson<TopicStageOut>(VOICE, prompt, { maxTokens: 3000, temperature: 0.8, fast: true });
+  const started = Date.now();
+  const first = await askTopics(prompt, TOPIC_BUDGET_MS);
+  if (first.candidates.some((c) => !isTaken(c, memory))) return { ...first, chosen: pickDistinct(first, memory) };
+  const left = TOPIC_BUDGET_MS - (Date.now() - started);
+  if (left < TOPIC_MIN_MS) throw allTaken();
+  const refused = first.candidates.map((c) => `- "${c.topic}" (keyword: ${c.primaryKeyword})`).join("\n");
+  const second = await askTopics(`${prompt}\n\nYou already proposed these today, and every one was refused because its title or keyword shares most of its words with an article above:\n${refused}\nPropose 5 different ones: other problems, other keywords, from parts of a creator's work that neither list touches.`, left);
+  return { ...second, chosen: pickDistinct(second, memory) };
+}
+
+async function askTopics(prompt: string, timeoutMs: number): Promise<TopicStageOut> {
+  const { data } = await blogJson<TopicStageOut>(VOICE, prompt, { maxTokens: 3000, temperature: 0.8, fast: true, timeoutMs });
   if (!Array.isArray(data?.candidates) || !data.candidates.length) throw new BlogLlmError("The topic stage returned no candidates.");
   data.candidates = data.candidates.slice(0, 7).map(cleanCandidate).filter((c) => c.topic && c.primaryKeyword);
   if (!data.candidates.length) throw new BlogLlmError("The topic stage returned unusable candidates.");
-  data.chosen = pickDistinct(data, memory);
   data.reason = String(data.reason ?? "");
   return data;
 }
@@ -70,14 +89,19 @@ export function overlaps(a: string, b: string): boolean {
   return hit / Math.min(A.size, B.size) >= 0.6;
 }
 
+/** Too close to an earlier article: the same keyword, or most of the meaningful words of its title or keyword. */
+const isTaken = (c: TopicCandidate, memory: TopicMemory[]) => memory.some((m) => m.primaryKeyword === c.primaryKeyword || overlaps(m.topic, c.topic) || overlaps(m.primaryKeyword, c.primaryKeyword));
+/** R1627: worth another attempt (it used to end the day's run at once): the next ask brings different ideas. */
+const allTaken = () => new BlogLlmError("Every candidate overlaps an earlier article. Add an angle hint and try again.");
+
 /** The model's choice unless it collides with memory; then the best-scored distinct candidate. */
 export function pickDistinct(out: TopicStageOut, memory: TopicMemory[]): number {
-  const taken = (c: TopicCandidate) => memory.some((m) => m.primaryKeyword === c.primaryKeyword || overlaps(m.topic, c.topic) || overlaps(m.primaryKeyword, c.primaryKeyword));
+  const taken = (c: TopicCandidate) => isTaken(c, memory);
   const chosen = Number.isInteger(out.chosen) && out.candidates[out.chosen] ? out.chosen : 0;
   if (!taken(out.candidates[chosen])) return chosen;
   const order = out.candidates.map((c, i) => ({ c, i })).sort((x, y) => y.c.score - x.c.score);
   const free = order.find(({ c }) => !taken(c));
-  if (!free) throw new BlogLlmError("Every candidate overlaps an earlier article. Add an angle hint and try again.", false);
+  if (!free) throw allTaken();
   return free.i;
 }
 
@@ -220,7 +244,7 @@ ${half === 2 && tie ? `\nFor the Outlly section (${tie.name}): one honest paragr
 ${half === 2 ? 'The action checklist section is a Markdown task list ("- [ ] item"). Where the research shows a verified fact with a source URL, link the claim to that URL in Markdown. The example section must be clearly hypothetical ("say you post...", "imagine..."), never a real customer story.' : "Where the research shows a verified fact with a source URL, link the claim to that URL in Markdown."}
 Aim for about ${target} words; shorter is better than padded. Short paragraphs, specific examples, no empty motivation, no repeated explanations, no filler lines, no emoji, no em dashes.
 JSON: {"markdown":string}`;
-  const { data } = await blogJson<DraftStageOut>(VOICE, prompt, { maxTokens: 6000, reasoning: true, temperature: 0.7, timeoutMs: 55_000 });
+  const { data } = await blogJson<DraftStageOut>(VOICE, prompt, { maxTokens: 6000, temperature: 0.7, timeoutMs: 55_000 });
   const md = String(data?.markdown ?? "").trim();
   if (countWords(md) < 150) throw new BlogLlmError("The draft came back too short.");
   return { markdown: md.replace(/\u2014/g, ", ") };
