@@ -22,7 +22,7 @@ const ICONS: Record<string, typeof Bell> = {
 const TONE = { danger: "text-destructive", warn: "text-warning-ink", info: "text-foreground" } as const;
 
 /** The post's own picture when there is one, else what happened as an icon; the platform sits on its corner. */
-function Picture({ n }: { n: Notice }) {
+function Picture({ n, glass }: { n: Notice; glass?: boolean }) {
   const [broken, setBroken] = useState(false);
   const Icon = ICONS[n.kind] ?? (n.tone === "info" ? Info : AlertTriangle);
   return (
@@ -31,7 +31,7 @@ function Picture({ n }: { n: Notice }) {
         // eslint-disable-next-line @next/next/no-img-element
         <img src={n.thumb} alt="" width={44} height={44} loading="lazy" decoding="async" draggable={false} onError={() => setBroken(true)} className="h-11 w-11 rounded-[12px] bg-secondary object-cover" />
       ) : (
-        <span className="grid h-11 w-11 place-items-center rounded-[12px] bg-secondary">
+        <span className={cn("grid h-11 w-11 place-items-center rounded-[12px]", glass ? "bg-foreground/[0.08]" : "bg-secondary")}>
           <Icon className={cn("h-[19px] w-[19px]", TONE[n.tone])} />
         </span>
       )}
@@ -48,7 +48,7 @@ function Picture({ n }: { n: Notice }) {
  * One notice, two short lines and what to do about it. On a touch screen it slides: left clears it, right marks it
  * read. The same two things are buttons for everyone else, so the slide is never the only way.
  */
-export function NoticeRow({ n, onRead, onClear, onOpen }: { n: Notice; onRead: (id: string) => void; /** Left out when this person may not clear the list. */ onClear?: (id: string) => void; onOpen?: () => void }) {
+export function NoticeRow({ n, onRead, onClear, onOpen, glass }: { n: Notice; /** R1631: on the phone's frosted screen: bigger type, and ink that reads over a blurred page. */ glass?: boolean; onRead: (id: string) => void; /** Left out when this person may not clear the list. */ onClear?: (id: string) => void; onOpen?: () => void }) {
   const card = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; id: number; on: boolean } | null>(null);
   const moved = useRef(false);
@@ -73,15 +73,15 @@ export function NoticeRow({ n, onRead, onClear, onOpen }: { n: Notice; onRead: (
   };
   const text = (
     <>
-      <Picture n={n} />
+      <Picture n={n} glass={glass} />
       <span className="min-w-0 flex-1">
-        <span className={cn("line-clamp-2 text-[14px] leading-snug [overflow-wrap:anywhere]", n.read ? "font-medium text-muted-foreground" : "font-semibold")}>
+        <span className={cn("line-clamp-2 leading-snug [overflow-wrap:anywhere]", glass ? "text-[16px]" : "text-[14px]", n.read ? cn("font-medium", glass ? "text-foreground/70" : "text-muted-foreground") : "font-semibold")}>
           {!n.read && <span className="sr-only">Unread. </span>}
           {n.title}
         </span>
-        <span className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">{n.body}</span>
-        <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 max-[359px]:gap-x-2 text-[12px] text-muted-foreground">
-          {n.action && n.href && <span className="inline-flex h-6 items-center rounded-full bg-secondary px-2.5 max-[359px]:px-2 font-semibold text-foreground transition-colors group-hover:bg-foreground/15">{n.action}</span>}
+        <span className={cn("mt-0.5 line-clamp-2 leading-snug [overflow-wrap:anywhere]", glass ? "text-[14px] text-foreground/70" : "text-[13px] text-muted-foreground")}>{n.body}</span>
+        <span className={cn("mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 max-[359px]:gap-x-2", glass ? "text-[13px] text-foreground/70" : "text-[12px] text-muted-foreground")}>
+          {n.action && n.href && <span className={cn("inline-flex h-6 items-center rounded-full px-2.5 max-[359px]:px-2 font-semibold text-foreground transition-colors group-hover:bg-foreground/15", glass ? "bg-foreground/[0.1]" : "bg-secondary")}>{n.action}</span>}
           <time className="whitespace-nowrap" dateTime={n.createdAt} suppressHydrationWarning>{noticeTime(n.createdAt)}</time>
         </span>
       </span>
@@ -185,7 +185,7 @@ export function NoticeFilters({ tab, onTab, className }: { tab: CentreTab; onTab
             onTab(TABS[(i + by + TABS.length) % TABS.length].id);
             (e.currentTarget.parentElement?.children[(i + by + TABS.length) % TABS.length] as HTMLElement | undefined)?.focus();
           }}
-          className="group/tab flex h-11 shrink-0 items-center outline-none"
+          className="group/tab flex h-11 shrink-0 items-center outline-none max-lg:min-w-11 max-lg:justify-center"
         >
           <span className={cn("inline-flex h-8 items-center rounded-full px-2.5 text-[12.5px] font-semibold transition-colors group-focus-visible/tab:ring-2 group-focus-visible/tab:ring-ring", tab === t.id ? "bg-lime text-lime-foreground" : "text-muted-foreground group-hover/tab:bg-secondary group-hover/tab:text-foreground")}>{t.title}</span>
         </button>
@@ -194,7 +194,7 @@ export function NoticeFilters({ tab, onTab, className }: { tab: CentreTab; onTab
   );
 }
 
-export function NoticeGroups({ items, onRead, onClear, onOpen, empty }: { items: Notice[]; onRead: (id: string) => void; onClear?: (id: string) => void; onOpen?: () => void; empty: ReactNode }) {
+export function NoticeGroups({ items, onRead, onClear, onOpen, empty, glass }: { items: Notice[]; glass?: boolean; onRead: (id: string) => void; onClear?: (id: string) => void; onOpen?: () => void; empty: ReactNode }) {
   const days = grouped(items);
   if (!days.length) return <>{empty}</>;
   return (
@@ -204,7 +204,7 @@ export function NoticeGroups({ items, onRead, onClear, onOpen, empty }: { items:
           <h3 className="px-3 pb-1 pt-3 text-[12px] font-semibold text-muted-foreground">{g.day}</h3>
           <ul className="flex flex-col gap-0.5">
             {g.items.map((n) => (
-              <NoticeRow key={n.id} n={n} onRead={onRead} onClear={onClear} onOpen={onOpen} />
+              <NoticeRow key={n.id} n={n} glass={glass} onRead={onRead} onClear={onClear} onOpen={onOpen} />
             ))}
           </ul>
         </section>

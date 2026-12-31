@@ -50,7 +50,7 @@ describe("R1290 shell", () => {
     expect(dock).toContain('<DockItem label="Switch to sidebar" onClick={onSidebar} attrs={{ "data-admin-nav-switch": "" }}>');
     expect(shell).toContain('document.querySelector<HTMLElement>("[data-admin-nav-switch]")?.focus(');
     // the phone drawer's footer has no dock switch: the dock is desktop only
-    expect(shell).toContain('<Footer admin={admin} path={path} onNavigate={() => setOpen(false)} />');
+    expect(shell).toContain('<AdminMenu design="classic" open={open}');
   });
 });
 

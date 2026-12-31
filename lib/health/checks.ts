@@ -241,15 +241,19 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
 
   async notify(ctx) {
     const hour = ago(ctx, HOUR);
-    const [dead, failed, oldest] = await Promise.all([
+    // R1630: only what is already due counts as waiting. A notice held for the creator's quiet hours is pending on purpose
+    // until its nextAt (one held from 5:33 to 9:00 read as "failed" all morning). A retry moves nextAt too, so notices
+    // on their last try are counted on their own, or a handler that throws every time would never look late.
+    const [dead, failed, oldest, lastTry] = await Promise.all([
       db.notifyDeadLetter.count({ where: { createdAt: { gte: hour } } }),
       db.notifyDelivery.count({ where: { status: "failed", createdAt: { gte: hour } } }),
-      db.notifyEvent.findFirst({ where: { status: "pending" }, orderBy: { createdAt: "asc" }, select: { createdAt: true } }),
+      db.notifyEvent.findFirst({ where: { status: "pending", nextAt: { lte: ctx.now } }, orderBy: { nextAt: "asc" }, select: { nextAt: true } }),
+      db.notifyEvent.count({ where: { status: "pending", attempts: { gte: 3 } } }),
     ]);
-    const oldestMin = oldest ? Math.round((ctx.now.getTime() - oldest.createdAt.getTime()) / 60_000) : 0;
-    const metrics = { deadLettersLastHour: dead, failedDeliveriesLastHour: failed, oldestPendingMin: oldestMin };
-    if (dead >= 5 || oldestMin >= 30) return { level: "critical", detail: `${dead} dead letters in the last hour; oldest unprocessed event ${oldestMin} min old`, metrics, affected: dead, cause: "Notification sweep not running, or a handler throwing on every event (estimated)" };
-    if (dead || oldestMin >= 10 || failed >= 10) return { level: "warning", detail: `${dead} dead letters, ${failed} failed deliveries in the last hour; oldest pending ${oldestMin} min`, metrics, affected: dead + failed };
+    const oldestMin = oldest ? Math.round((ctx.now.getTime() - oldest.nextAt.getTime()) / 60_000) : 0;
+    const metrics = { deadLettersLastHour: dead, failedDeliveriesLastHour: failed, oldestPendingMin: oldestMin, onLastTry: lastTry };
+    if (dead + lastTry >= 5 || oldestMin >= 30) return { level: "critical", detail: `${dead} dead letters in the last hour; ${lastTry} on their last try; oldest due event ${oldestMin} min late`, metrics, affected: dead + lastTry, cause: "Notification sweep not running, or a handler throwing on every event (estimated)" };
+    if (dead || lastTry || oldestMin >= 10 || failed >= 10) return { level: "warning", detail: `${dead} dead letters, ${failed} failed deliveries in the last hour; ${lastTry} on their last try; oldest due event ${oldestMin} min late`, metrics, affected: dead + failed + lastTry };
     return { level: "ok", detail: `No dead letters; ${failed} failed deliveries in the last hour`, metrics };
   },
 

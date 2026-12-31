@@ -88,9 +88,10 @@ describe("R1274 shell wiring", () => {
     expect(shell).toContain("compact={hidden}");
   });
   test("More reuses the one drawer and focus goes back to it", () => {
-    expect((shell.match(/<Dialog.Root /g) ?? []).length).toBe(1);
-    expect(shell).toContain("fromTab.current = true;");
-    expect(shell).toContain("if (fromTab.current) moreBtn.current?.focus({ preventScroll: true });");
+    // R1631: the drawer is the shared glass menu; `opener` is whichever button opened it.
+    expect((shell.match(/<AdminMenu /g) ?? []).length).toBe(1);
+    expect(shell).toContain("opener.current = moreBtn.current;");
+    expect(shell).toContain("returnFocus={opener}");
     expect(shell).toContain("ref={moreBtn}");
   });
   test("content clears the bar under lg; desktop padding unchanged", () => {

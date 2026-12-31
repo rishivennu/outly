@@ -8,6 +8,7 @@ import { api } from "@/lib/client/api";
 import { setBadge } from "@/lib/client/push";
 import { applyClear, applyRead, inTab, type Notice, type NoticeList } from "@/lib/client/notice-list";
 import type { CentreTab } from "@/lib/notify-core";
+import { GlassScreen } from "./GlassScreen";
 import { NoticeFilters, NoticeGroups } from "./NoticeRows";
 import { NOTICES_EVENT } from "./PushBridge";
 import { useMaybeUser } from "./UserContext";
@@ -18,8 +19,9 @@ import { BadgeCount, BellShake, useArrivalShake } from "@/components/ui/easy/Not
 
 /**
  * Notices bell: failed posts, accounts that need a reconnect, tokens about to end, goal nudges.
- * The list resolves itself on the server once a problem is fixed. Non-modal panel: Escape or a click
- * outside closes it and focus goes back to the bell.
+ * The list resolves itself on the server once a problem is fixed. On a computer it is a non-modal
+ * panel: Escape or a click outside closes it and focus goes back to the bell. R1631: from the phone and tablet bars
+ * (placement "below") it is the menu's full-screen frosted glass instead (GlassScreen).
  */
 /* The sidebar and the mobile top bar each mount a bell (one is hidden by CSS). Share one request between them. */
 let inflight: { at: number; p: Promise<NoticeList> } | null = null;
@@ -60,9 +62,11 @@ export function NoticesBell({ placement = "side", className, wrap }: { placement
   }, []);
   const [tab, setTab] = useState<CentreTab>("all");
   const [pos, setPos] = useState<React.CSSProperties>({});
-  // R1255: rises from the rail bell (bottom left) or drops from the top bar bell (top right); leaves in half the time.
-  // R1290: "above" rises from the desktop dock's bell (bottom centre).
-  const shown = usePanelPresence(open, panel, placement === "below" ? PANEL.popover : PANEL.rise, placement === "side" ? "0% 100%" : placement === "above" ? "50% 100%" : "100% 0%");
+  const glass = placement === "below";
+  const close = useCallback(() => setOpen(false), []);
+  // R1255: rises from the rail bell (bottom left); leaves in half the time. R1290: "above" rises from the desktop
+  // dock's bell (bottom centre).
+  const shown = usePanelPresence(open && !glass, panel, PANEL.rise, placement === "above" ? "50% 100%" : "0% 100%");
 
   const load = useCallback((fresh?: boolean) => {
     fetchNotices(fresh === true)
@@ -96,31 +100,25 @@ export function NoticesBell({ placement = "side", className, wrap }: { placement
     // R1464: beside the rail, not beside the bell: in the open rail the bell sits in a row of icons, so its own right
     // edge would put the panel over the rail.
     if (placement === "side") setPos({ left: Math.min((btn.current?.closest(".rail")?.getBoundingClientRect().right ?? r.right) + 12, window.innerWidth - w - 12), bottom: Math.max(12, window.innerHeight - r.bottom), width: w });
-    else if (placement === "above") {
+    else {
       // Over the dock, centred on the bell and kept on screen; it never covers the dock itself.
       const left = Math.max(12, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 12));
       const dock = btn.current?.closest(".dock")?.getBoundingClientRect();
       const top = dock && dock.height > 0 ? dock.top : r.top;
       setPos({ left, bottom: window.innerHeight - top + 12, width: w, maxHeight: Math.max(200, Math.min(560, top - 24)) });
-    } else {
-      // Under the phone top bar (1105): stops 8px above the floating tab bar (or the screen edge), so a short phone
-      // never stacks the two and the list scrolls inside the panel instead.
-      const tabs = document.querySelector("nav.mtab")?.getBoundingClientRect();
-      const floor = tabs && tabs.height > 0 ? tabs.top - 8 : window.innerHeight - 12;
-      setPos({ top: r.bottom + 8, right: 12, width: w, maxHeight: Math.max(200, Math.min(520, floor - r.bottom - 8)) });
     }
   }, [placement]);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || glass) return;
     place();
     panel.current?.focus();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [open, place]);
+  }, [open, glass, place]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || glass) return; // Radix does this for the glass
     const close = (back = true) => {
       setOpen(false);
       if (back) btn.current?.focus();
@@ -136,7 +134,7 @@ export function NoticesBell({ placement = "side", className, wrap }: { placement
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("pointerdown", onDown);
     };
-  }, [open]);
+  }, [open, glass]);
 
   useEffect(() => setOpen(false), [path]);
 
@@ -183,9 +181,56 @@ export function NoticesBell({ placement = "side", className, wrap }: { placement
       )}
     </button>
   );
+  const tools = (
+    <>
+      {unread > 0 && (
+        <button type="button" onClick={() => act("PATCH", "all")} className={cn("h-11 shrink-0 whitespace-nowrap rounded-full px-2.5 font-medium", glass ? "text-[14px] text-foreground/80 active:bg-foreground/[0.09]" : "text-[13px] text-muted-foreground hover:bg-secondary hover:text-foreground")}>
+          <span className="max-[359px]:hidden">Mark all read</span><span className="hidden max-[359px]:inline">Read all</span>
+        </button>
+      )}
+      <Link href="/settings/notifications" aria-label="Notification settings" title="Settings" onClick={() => setOpen(false)} className={glass ? "mtop-btn" : "grid h-11 w-11 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground"}>
+        <Settings2 className="h-4 w-4" aria-hidden="true" />
+      </Link>
+    </>
+  );
+  const list = (
+    <>
+      {items === null ? (
+        <p className={cn("p-4", glass ? "text-[16px] text-foreground/70" : "text-sm text-muted-foreground")}>Loading</p>
+      ) : (
+        <NoticeGroups
+          glass={glass}
+          items={seen}
+          onRead={read}
+          onClear={mine ? clear : undefined}
+          onOpen={() => setOpen(false)}
+          empty={<p className={cn("p-4 leading-relaxed", glass ? "text-[16px] text-foreground/70" : "text-sm text-muted-foreground")}>{tab === "all" ? "Nothing needs you right now. Milestones, problems and replies show up here first." : "Nothing here right now."}</p>}
+        />
+      )}
+      {items !== null && items.length > 0 && (
+        <Link href="/settings/notifications#nf-history" onClick={() => setOpen(false)} className={cn("mt-1 flex items-center justify-center rounded-2xl font-medium", glass ? "h-12 text-[15px] text-foreground/80 active:bg-foreground/[0.09]" : "mx-1.5 h-11 text-[13px] text-muted-foreground hover:bg-secondary hover:text-foreground")}>
+          See everything
+        </Link>
+      )}
+    </>
+  );
   return (
     <>
       {wrap ? wrap(trigger) : trigger}
+      {glass && (
+        <GlassScreen
+          open={open}
+          onClose={close}
+          id={`${id}-panel`}
+          title="Notifications"
+          closeLabel="Close notifications"
+          panel={panel}
+          returnFocus={btn}
+          head={{ actions: tools, below: <NoticeFilters tab={tab} onTab={setTab} className="shrink-0 px-3 pb-1" /> }}
+        >
+          {list}
+        </GlassScreen>
+      )}
       {shown &&
         createPortal(
           <div
@@ -201,14 +246,7 @@ export function NoticesBell({ placement = "side", className, wrap }: { placement
             <div className="flex items-center justify-between gap-1 pl-4 pr-2 pt-2">
               <h2 id={`${id}-h`} className="min-w-0 truncate text-[16px] font-semibold tracking-tight">Notifications</h2>
               <div className="flex shrink-0 items-center">
-                {unread > 0 && (
-                  <button type="button" onClick={() => act("PATCH", "all")} className="h-11 whitespace-nowrap rounded-full px-2.5 text-[13px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground">
-                    <span className="max-[359px]:hidden">Mark all read</span><span className="hidden max-[359px]:inline">Read all</span>
-                  </button>
-                )}
-                <Link href="/settings/notifications" aria-label="Notification settings" title="Settings" onClick={() => setOpen(false)} className="grid h-11 w-11 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground">
-                  <Settings2 className="h-4 w-4" aria-hidden="true" />
-                </Link>
+                {tools}
                 <button type="button" aria-label="Close notifications" onClick={() => { setOpen(false); btn.current?.focus(); }} className="grid h-11 w-11 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground">
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -216,22 +254,7 @@ export function NoticesBell({ placement = "side", className, wrap }: { placement
             </div>
             <NoticeFilters tab={tab} onTab={setTab} className="shrink-0 border-b border-border/60 px-2 pb-1" />
             <div className="min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-1.5 pb-2 [scrollbar-color:hsl(var(--foreground)/0.3)_transparent] [scrollbar-width:thin]">
-              {items === null ? (
-                <p className="p-4 text-sm text-muted-foreground">Loading</p>
-              ) : (
-                <NoticeGroups
-                  items={seen}
-                  onRead={read}
-                  onClear={mine ? clear : undefined}
-                  onOpen={() => setOpen(false)}
-                  empty={<p className="p-4 text-sm leading-relaxed text-muted-foreground">{tab === "all" ? "Nothing needs you right now. Milestones, problems and replies show up here first." : "Nothing here right now."}</p>}
-                />
-              )}
-              {items !== null && items.length > 0 && (
-                <Link href="/settings/notifications#nf-history" onClick={() => setOpen(false)} className="mx-1.5 mt-1 flex h-11 items-center justify-center rounded-2xl text-[13px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground">
-                  See everything
-                </Link>
-              )}
+              {list}
             </div>
           </div>,
           document.body,

@@ -102,7 +102,7 @@ describe("3. NotificationBell motion on both bells", () => {
     const n = read("components/shell/NoticesBell.tsx");
     expect(n).toContain("const shake = useArrivalShake(unread, items !== null);");
     expect(n).toContain('<BadgeCount value={unread > 9 ? "9+" : unread} />');
-    expect(n).toContain("usePanelPresence(open, panel,");
+    expect(n).toContain("usePanelPresence(open && !glass, panel,");
   });
 });
 

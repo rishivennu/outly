@@ -9,6 +9,8 @@ import { readFileSync } from "node:fs";
 const src = (p: string) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const shell = src("components/admin/AdminShell.tsx");
 const bell = src("components/admin/Bell.tsx");
+const menu = src("components/admin/AdminMenu.tsx");
+const glass = src("components/shell/GlassScreen.tsx");
 const area = src("components/admin/ScrollArea.tsx");
 const css = src("app/globals.css");
 const block = css.slice(css.indexOf("/* R1269 admin shell */"), css.indexOf("/* end R1269 */"));
@@ -36,21 +38,24 @@ describe("R1269 phone and tablet header", () => {
 
 describe("R1269 drawer", () => {
   test("a modal dialog with a label, focus returned to the menu button, scroll lock from Radix", () => {
-    expect(shell).toContain('import * as Dialog from "@radix-ui/react-dialog";');
-    expect(shell).toMatch(/role="dialog"\s+aria-modal="true"\s+aria-label="Admin menu"/);
-    expect(shell).toContain("<Dialog.Title className=\"sr-only\">Admin menu</Dialog.Title>");
-    expect(shell).toContain("menuBtn.current?.focus({ preventScroll: true });");
-    expect(shell).toContain('matchMedia("(min-width: 1024px)")');
+    // R1631: the drawer is the studio menu's glass screen (GlassScreen), shared by both admin designs.
+    expect(glass).toContain('import * as Dialog from "@radix-ui/react-dialog";');
+    expect(menu).toContain('title="Admin menu"');
+    expect(glass).toContain('<Dialog.Title className="sr-only">{title}</Dialog.Title>');
+    expect(glass).toContain("returnFocus?.current?.focus({ preventScroll: true });");
+    expect(shell).toContain("opener.current = menuBtn.current;");
+    expect(shell).toContain("opener.current = moreBtn.current;");
+    expect(glass).toContain('const WIDE = "(min-width: 1024px)";');
   });
   test("slide plus fade on the card time, opacity only under reduced motion", () => {
-    expect(shell).toContain("initial: { opacity: 0, x: 24 }");
-    expect(shell).toContain("animate: { opacity: 1, x: 0, transition: T.card }");
-    expect(shell).toContain("{...(reduce ? FX.fade : DRAWER_FX)}");
-    expect(shell).toContain("useReducedMotion()");
+    // R1631: .mdrawer's own keyframes (globals.css), the same as the studio menu's.
+    expect(glass).toContain('"mdrawer fixed inset-0 flex flex-col');
+    expect(glass).toContain('"mdrawer-scrim fixed inset-0 lg:hidden"');
   });
   test("lists scroll on their own and opt out of Lenis", () => {
     expect(area).toContain("data-lenis-prevent");
-    expect((shell.match(/<ScrollArea /g) ?? []).length).toBe(2);
+    expect((shell.match(/<ScrollArea /g) ?? []).length).toBe(1);
+    expect(glass).toContain("<div data-lenis-prevent data-glass");
     expect(bell).toContain("<ul data-lenis-prevent");
   });
 });
@@ -88,7 +93,7 @@ describe("R1269 shared buttons and z scale", () => {
     for (const s of [shell, bell]) expect(s).not.toMatch(/\bz-(\[\d+\]|\d+)\b/);
     expect(shell).toContain("z-[var(--admin-z-header)]");
     expect(shell).toContain("z-[var(--admin-z-sidebar)]");
-    expect(shell).toContain("z-[var(--admin-z-drawer)]");
+    expect(glass).toContain('admin ? "z-[var(--admin-z-drawer)]" : "z-[66]"');
     expect(bell).toContain("admin-layer glass-strong fixed z-[var(--admin-z-popover)]");
     // the popover stays under the shared confirm dialog and toast
     expect(src("components/shared/ConfirmDialog.tsx")).toContain("z-[70]");

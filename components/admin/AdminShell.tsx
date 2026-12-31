@@ -2,10 +2,9 @@
 import { StarField } from "@/components/marketing/StarField";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Activity, Award, Bug, BarChart3, BadgePercent, BellDot, BellRing, ShieldAlert, CalendarDays, Gift, BadgeCheck, BookOpen, ChevronRight, Construction, FlaskConical, HeartPulse, Headset, Hourglass, Library, Newspaper, Rocket, Send, PanelsTopLeft, PanelBottom, PanelLeftClose, PanelLeftOpen, Presentation, CreditCard, Globe, Handshake, Share2, SlidersHorizontal, Smartphone, Sparkles, LayoutDashboard, LayoutTemplate, LifeBuoy, LogOut, Mail, Megaphone, Menu, Palette, Plug, Repeat, ShieldCheck, Tag, TrendingUp, Type, Users, Wallet, Wand2, X, BrainCircuit, Gauge, ScanSearch, Bot, AtSign, MessageSquareHeart, ShoppingBag, Store, Upload } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { motion, useReducedMotion } from "framer-motion";
+import { Activity, Award, Bug, BarChart3, BadgePercent, BellDot, BellRing, ShieldAlert, CalendarDays, Gift, BadgeCheck, BookOpen, ChevronRight, Construction, FlaskConical, HeartPulse, Headset, Hourglass, Library, Newspaper, Rocket, Send, PanelsTopLeft, PanelBottom, PanelLeftClose, PanelLeftOpen, Presentation, CreditCard, Globe, Handshake, Share2, SlidersHorizontal, Smartphone, Sparkles, LayoutDashboard, LayoutTemplate, LifeBuoy, LogOut, Mail, Megaphone, Menu, Palette, Plug, Repeat, ShieldCheck, Tag, TrendingUp, Type, Users, Wallet, Wand2, BrainCircuit, Gauge, ScanSearch, Bot, AtSign, MessageSquareHeart, ShoppingBag, Store, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { OrbAvatar } from "@/components/brand/OrbAvatar";
 import { OutllyBrand, OutlyMark } from "@/components/brand/Logo";
@@ -16,12 +15,13 @@ import { Bell } from "./Bell";
 import { ScrollArea } from "./ScrollArea";
 import { Tooltip } from "./ui";
 import { Button } from "@/components/ui/button";
-import { FX, T } from "@/lib/motion/tokens";
+import { T } from "@/lib/motion/tokens";
 import { usePressFx } from "@/lib/motion/useFluid";
 import { useHeaderScroll } from "@/lib/client/header-scroll";
 import { AdminTabBar } from "./AdminTabBar";
 import { AdminCommand } from "./AdminCommand";
 import { AdminDock } from "./AdminDock";
+import { AdminMenu } from "./AdminMenu";
 import { MoveNudge, useNavIntent } from "./nav-intent";
 
 /** 1163: five groups. Run is the daily console, Insights is read-only analysis, Setup is configuration, Administration is who may do what. */
@@ -97,13 +97,6 @@ export const readNavStyle = (v: string | null): AdminNavStyle => (v === "dock" ?
 /** Touch screens focus a tapped button, which would leave its focus-within tooltip standing; there the label is aria only. */
 const TOUCH_TIP = "[@media(hover:none)]:[&>.admin-tip]:!hidden";
 
-/** R1269: the phone drawer arrives like the studio one: a short slide plus fade on the card time, out quicker than in. */
-const DRAWER_FX = {
-  initial: { opacity: 0, x: 24 },
-  animate: { opacity: 1, x: 0, transition: T.card },
-  exit: { opacity: 0, x: 24, transition: T.menuExit },
-};
-
 /** Longest matching entry wins, so /admin/blog/library lights "Blog library" and not "Blog dashboard" as well. */
 export const active = (path: string, href: string) => {
   if (href === "/admin") return path === "/admin";
@@ -143,21 +136,20 @@ const onWide = (cb: () => void) => {
 const useWide = () => useSyncExternalStore(onWide, () => matchMedia(WIDE).matches, () => false);
 
 /** One row of the sidebar. In slim mode the label becomes a tooltip to the right and a badge becomes a lime dot. */
-function NavItem({ href, label, icon: Icon, on, n, slim, onNavigate, layoutId, tip }: { href: string; label: string; icon: typeof Users; on: boolean; n: number; slim: boolean; onNavigate?: () => void; layoutId?: string; tip?: SlimTip }) {
+function NavItem({ href, label, icon: Icon, on, n, slim, layoutId, tip }: { href: string; label: string; icon: typeof Users; on: boolean; n: number; slim: boolean; layoutId?: string; tip?: SlimTip }) {
   const still = useReducedMotion();
   const text = n > 0 ? `${label} (${n} open)` : label;
   const hover = slim && tip ? { onPointerEnter: (e: React.PointerEvent<HTMLElement>) => tip.show(e.currentTarget, text), onPointerLeave: tip.hide, onFocus: (e: React.FocusEvent<HTMLElement>) => tip.show(e.currentTarget, text), onBlur: tip.hide } : {};
   return (
     <Link
       href={href}
-      onClick={onNavigate}
       aria-current={on ? "page" : undefined}
       aria-label={slim && n > 0 ? `${label}, ${n} open` : undefined}
       {...hover}
       className={cn("group relative flex h-11 items-center rounded-2xl text-[14px] font-medium outline-none transition-colors duration-nav ease-out motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring lg:h-10", slim ? "w-11 justify-center lg:w-10" : "gap-3 px-3", on ? "text-lime-foreground" : "text-foreground/60 [@media(hover:hover)]:hover:bg-secondary/60 [@media(hover:hover)]:hover:text-foreground")}
     >
       {/* R1378: the fill travels between rows (framer layoutId) only where the sidebar is on screen. Everywhere else,
-          the drawer and the hidden sidebar of a phone or tablet, it is a plain span that fades in (.admin-nav-on):
+          the hidden sidebar of a phone or tablet, it is a plain span that fades in (.admin-nav-on):
           a layoutId there measured the page's layout on every tap for a glide nobody could see. */}
       {on && layoutId && (
         <motion.span layoutId={still ? undefined : layoutId} className="absolute inset-0 rounded-2xl bg-lime shadow-[0_6px_18px_-6px_hsl(var(--lime)/.5)]" transition={T.nav} />
@@ -175,7 +167,7 @@ function NavItem({ href, label, icon: Icon, on, n, slim, onNavigate, layoutId, t
   );
 }
 
-function NavList({ role, path, badges, onNavigate, layoutId, slim = false, tip }: { role: AdminRole; path: string; badges: Partial<Record<AdminArea, number>>; onNavigate?: () => void; layoutId?: string; slim?: boolean; tip?: SlimTip }) {
+function NavList({ role, path, badges, layoutId, slim = false, tip }: { role: AdminRole; path: string; badges: Partial<Record<AdminArea, number>>; layoutId?: string; slim?: boolean; tip?: SlimTip }) {
   const items = NAV.filter((n) => can(role, n.area));
   return (
     <nav aria-label="Admin" className={cn("flex flex-col", slim ? "items-center gap-3" : "gap-4")}>
@@ -187,7 +179,7 @@ function NavList({ role, path, badges, onNavigate, layoutId, slim = false, tip }
             <p className={cn("mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground", slim && "sr-only")}>{g}</p>
             <div className="flex flex-col gap-1">
               {list.map(({ href, label, icon, area }) => (
-                <NavItem key={href} href={href} label={label} icon={icon} on={active(path, href)} n={badges[area] ?? 0} slim={slim} onNavigate={onNavigate} layoutId={layoutId} tip={tip} />
+                <NavItem key={href} href={href} label={label} icon={icon} on={active(path, href)} n={badges[area] ?? 0} slim={slim} layoutId={layoutId} tip={tip} />
               ))}
             </div>
           </div>
@@ -198,7 +190,7 @@ function NavList({ role, path, badges, onNavigate, layoutId, slim = false, tip }
 }
 
 /** Account controls, always at the bottom of the sidebar and never inside the scrolling list (1163). */
-function Footer({ admin, path, onNavigate, slim = false, onDock }: { admin: { name: string; role: AdminRole }; path: string; onNavigate?: () => void; slim?: boolean; onDock?: () => void }) {
+function Footer({ admin, path, slim = false, onDock }: { admin: { name: string; role: AdminRole }; path: string; slim?: boolean; onDock?: () => void }) {
   const mine = path === "/admin/account";
   const dockBtn = onDock && (
     <Tooltip text="Switch to the dock" side={slim ? "right" : "top"} className={cn("flex", TOUCH_TIP)}>
@@ -218,7 +210,7 @@ function Footer({ admin, path, onNavigate, slim = false, onDock }: { admin: { na
     return (
       <div className="flex flex-col items-center gap-1 border-t border-border/60 px-3 pb-3 pt-3">
         <Tooltip text="My account" side="right" className="flex">
-          <Link href="/admin/account" onClick={onNavigate} aria-current={mine ? "page" : undefined} aria-label={`My account, ${admin.name}`} className={cn("grid h-11 w-11 place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-10 lg:w-10", mine && "bg-lime")}>
+          <Link href="/admin/account" aria-current={mine ? "page" : undefined} aria-label={`My account, ${admin.name}`} className={cn("grid h-11 w-11 place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-10 lg:w-10", mine && "bg-lime")}>
             <OrbAvatar seed={admin.name} size={28} />
           </Link>
         </Tooltip>
@@ -242,7 +234,7 @@ function Footer({ admin, path, onNavigate, slim = false, onDock }: { admin: { na
       </div>
       <ContrastToggle className="min-h-11 w-full justify-start" />
       <div className="flex items-center gap-1 rounded-2xl bg-secondary/40 p-1.5">
-        <Link href="/admin/account" onClick={onNavigate} aria-current={mine ? "page" : undefined} className={cn("group flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", mine ? "bg-lime text-lime-foreground" : "[@media(hover:hover)]:hover:bg-secondary")}>
+        <Link href="/admin/account" aria-current={mine ? "page" : undefined} className={cn("group flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", mine ? "bg-lime text-lime-foreground" : "[@media(hover:hover)]:hover:bg-secondary")}>
           <OrbAvatar seed={admin.name} size={34} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[13px] font-semibold">{admin.name}</span>
@@ -267,31 +259,23 @@ export function AdminShell({ admin, badges, children }: { admin: { name: string;
   // Slim starts false on both server and client (no hydration mismatch), then reads the saved preference.
   const [slim, setSlim] = useState(false);
   const slimTip = useSlimTip();
-  const reduce = useReducedMotion();
   // R1404: the studio's delegated GSAP press (StudioDock, PulseRail), once for the whole panel, phone and desk.
   usePressFx();
   const top = useRef<HTMLElement>(null);
   const menuBtn = useRef<HTMLButtonElement>(null);
-  const drawer = useRef<HTMLElement>(null);
-  // Opened by a tap, focus lands on the panel itself (no ring, no tooltip); from the keyboard, on its first control.
+  // Opened by a tap, focus lands on the menu itself (no ring); from the keyboard, on its first row.
   const byPointer = useRef(false);
   // R1274: the drawer opens from the header menu or from the tab bar's More; focus goes back to whichever opened it.
   const moreBtn = useRef<HTMLButtonElement>(null);
-  const fromTab = useRef(false);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const closeMenu = useCallback(() => setOpen(false), []);
+  const groups = useMemo(() => NAV_GROUPS.map((group) => ({ group, items: NAV.filter((n) => n.group === group && can(admin.role, n.area)) })).filter((g) => g.items.length > 0), [admin.role]);
   // R1269: the phone and tablet bar folds away on the way down and comes back on the way up (the studio's own hook).
   const { lifted, hidden } = useHeaderScroll(path, top);
   // R1378: the entry that was just tapped is marked at once, and the page is flagged while the next one loads.
   const { navPath, pending, onClickCapture } = useNavIntent(path);
   const wide = useWide();
   useEffect(() => setOpen(false), [path]);
-  // Rotating a tablet past the desktop breakpoint swaps in the sidebar; never leave an invisible modal behind.
-  useEffect(() => {
-    if (!open) return;
-    const mq = matchMedia("(min-width: 1024px)");
-    const off = () => mq.matches && setOpen(false);
-    mq.addEventListener("change", off);
-    return () => mq.removeEventListener("change", off);
-  }, [open]);
   useEffect(() => {
     try {
       setSlim(localStorage.getItem(SLIM_KEY) === "1");
@@ -373,7 +357,7 @@ export function AdminShell({ admin, badges, children }: { admin: { name: string;
             <AdminCommand nav={NAV} role={admin.role} />
             <Bell role={admin.role} />
             <Tooltip text="Open menu" side="bottom" className={cn("-mr-2 flex shrink-0 lg:hidden", TOUCH_TIP)}>
-              <Button ref={menuBtn} type="button" variant="ghost" size="icon" onPointerDown={() => (byPointer.current = true)} onKeyDown={() => (byPointer.current = false)} onClick={() => { fromTab.current = false; setOpen(true); }} aria-label="Open menu" aria-expanded={open} aria-haspopup="dialog" className="text-foreground">
+              <Button ref={menuBtn} type="button" variant="ghost" size="icon" onPointerDown={() => (byPointer.current = true)} onKeyDown={() => (byPointer.current = false)} onClick={() => { opener.current = menuBtn.current; setOpen(true); }} aria-label="Open menu" aria-expanded={open} aria-haspopup="dialog" className="text-foreground">
                 <Menu className="h-5 w-5" strokeWidth={1.85} aria-hidden />
               </Button>
             </Tooltip>
@@ -402,63 +386,14 @@ export function AdminShell({ admin, badges, children }: { admin: { name: string;
         open={open}
         byPointer={byPointer}
         onMore={() => {
-          fromTab.current = true;
+          opener.current = moreBtn.current;
           setOpen(true);
         }}
       />
 
-      {/* R1269: Radix gives the focus trap, Escape, outside tap and the body scroll lock (data-scroll-locked, which
-          also pauses Lenis); framer only animates. Focus goes back to the menu button when it closes. */}
-      <Dialog.Root open={open} onOpenChange={setOpen}>
-        <AnimatePresence>
-          {open && (
-            <Dialog.Portal forceMount>
-              <Dialog.Overlay asChild forceMount>
-                <motion.div className="admin-layer fixed inset-0 z-[var(--admin-z-drawer)] bg-foreground/40 backdrop-blur-[3px] lg:hidden" {...(reduce ? FX.fade : FX.scrim)} />
-              </Dialog.Overlay>
-              <Dialog.Content
-                asChild
-                forceMount
-                aria-describedby={undefined}
-                onOpenAutoFocus={(e) => {
-                  if (!byPointer.current) return;
-                  e.preventDefault();
-                  drawer.current?.focus({ preventScroll: true });
-                }}
-                onCloseAutoFocus={(e) => {
-                  e.preventDefault();
-                  if (fromTab.current) moreBtn.current?.focus({ preventScroll: true });
-                  else menuBtn.current?.focus({ preventScroll: true });
-                }}
-              >
-                <motion.aside
-                  ref={drawer}
-                  tabIndex={-1}
-                  role="dialog"
-                  aria-modal="true"
-                  aria-label="Admin menu"
-                  className="admin-layer glass-strong fixed bottom-[calc(var(--sa-b)+0.5rem)] right-[max(0.5rem,var(--sa-r))] top-[calc(var(--sa-t)+0.5rem)] z-[var(--admin-z-drawer)] flex w-[min(300px,calc(100vw-1rem))] flex-col overflow-hidden rounded-[28px] outline-none lg:hidden"
-                  {...(reduce ? FX.fade : DRAWER_FX)}
-                >
-                  <Dialog.Title className="sr-only">Admin menu</Dialog.Title>
-                  <div className="flex items-center justify-between px-5 pb-3 pt-4">
-                    <OutllyBrand variant="full" />
-                    <Tooltip text="Close menu" side="bottom" className={cn("flex", TOUCH_TIP)}>
-                      <Button type="button" variant="ghost" size="icon" onClick={() => setOpen(false)} aria-label="Close menu" className="text-foreground">
-                        <X className="h-5 w-5" aria-hidden />
-                      </Button>
-                    </Tooltip>
-                  </div>
-                  <ScrollArea className="px-3 pb-3">
-                    <NavList role={admin.role} path={navPath} badges={badges} onNavigate={() => setOpen(false)} />
-                  </ScrollArea>
-                  <Footer admin={admin} path={path} onNavigate={() => setOpen(false)} />
-                </motion.aside>
-              </Dialog.Content>
-            </Dialog.Portal>
-          )}
-        </AnimatePresence>
-      </Dialog.Root>
+      {/* R1631: the studio menu's frosted screen (GlassScreen), one component for both admin designs. Focus goes back
+          to whichever button opened it. */}
+      <AdminMenu design="classic" open={open} onClose={closeMenu} admin={admin} path={navPath} groups={groups} isOn={active} count={(area) => badges[area] ?? 0} returnFocus={opener} byPointer={byPointer} />
     </div>
   );
 }

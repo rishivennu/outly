@@ -148,7 +148,6 @@ describe("every brand slot uses the system", () => {
   test("admin desktop sidebar and drawer", () => {
     const shell = src("components/admin/AdminShell.tsx");
     expect(shell).toContain('<OutllyBrand variant={slim ? "icon" : "full"} size={slim ? 26 : undefined} label={false} />');
-    expect(shell).toContain('<OutllyBrand variant="full" />');
     expect(shell).toContain('slim ? "w-[72px]" : "w-[248px]"'); // sidebar dimensions unchanged
     expect(shell).not.toContain("<OutlyLogo");
   });

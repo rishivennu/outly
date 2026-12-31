@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LogOut, Menu } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { OrbAvatar } from "@/components/brand/OrbAvatar";
@@ -26,7 +26,7 @@ const TOUCH_TIP = "[@media(hover:none)]:[&>.admin-tip]:!hidden";
 
 /**
  * R1304: the Aurora console chrome. One sticky glass header: brand, the group pills (from 1024px; below that a menu
- * button opens the sheet), the tools, and a second row with the active group's pages. The header never folds away.
+ * button opens the menu), the tools, and a second row with the active group's pages. The header never folds away.
  */
 export function AuroraShell({ admin, badges, children }: { admin: { name: string; role: AdminRole }; badges: Partial<Record<AdminArea, number>>; children: React.ReactNode }) {
   const path = usePathname() ?? "/admin";
@@ -36,6 +36,9 @@ export function AuroraShell({ admin, badges, children }: { admin: { name: string
   const [open, setOpen] = useState(false);
   const top = useRef<HTMLElement>(null);
   const menuBtn = useRef<HTMLButtonElement>(null);
+  // Opened by a tap, focus lands on the menu itself (no ring); from the keyboard, on its first row.
+  const byPointer = useRef(false);
+  const closeMenu = useCallback(() => setOpen(false), []);
   const { lifted } = useHeaderScroll(path, top);
   useEffect(() => setOpen(false), [path]);
   // R1378: same as the classic shell: the page is flagged while the next one loads (globals.css dims it).
@@ -71,7 +74,7 @@ export function AuroraShell({ admin, badges, children }: { admin: { name: string
                 </Button>
               </Tooltip>
             </form>
-            <Button ref={menuBtn} type="button" variant="ghost" size="icon" onClick={() => setOpen(true)} aria-label="Open navigation" aria-expanded={open} aria-haspopup="dialog" className={cn("au-menu-btn min-h-11 min-w-11 lg:hidden", RING)}>
+            <Button ref={menuBtn} type="button" variant="ghost" size="icon" onPointerDown={() => (byPointer.current = true)} onKeyDown={() => (byPointer.current = false)} onClick={() => setOpen(true)} aria-label="Open navigation" aria-expanded={open} aria-haspopup="dialog" className={cn("au-menu-btn min-h-11 min-w-11 lg:hidden", RING)}>
               <Menu className="h-5 w-5" strokeWidth={1.85} aria-hidden />
             </Button>
           </div>
@@ -86,7 +89,7 @@ export function AuroraShell({ admin, badges, children }: { admin: { name: string
         {children}
       </main>
 
-      <AuroraDrawer open={open} onOpenChange={setOpen} admin={admin} path={path} groups={groups} badges={badges} returnFocus={menuBtn} />
+      <AuroraDrawer open={open} onClose={closeMenu} admin={admin} path={path} groups={groups} badges={badges} returnFocus={menuBtn} byPointer={byPointer} />
     </div>
   );
 }

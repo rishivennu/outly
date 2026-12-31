@@ -110,7 +110,6 @@ describe("R1211 floating pill", () => {
       expect(src(f)).not.toContain("data-tabs-tucked");
       expect(src(f)).not.toContain("data-hidden");
     }
-    expect(src("components/shell/NoticesBell.tsx")).toContain("const floor = tabs && tabs.height > 0 ? tabs.top - 8 : window.innerHeight - 12;");
   });
 });
 

@@ -111,7 +111,7 @@ describe("1105 phone top bar", () => {
     expect(css).toContain('.mdrawer[data-state="closed"] { animation: mdrawer-out calc(var(--m-nav) / 2) var(--m-ease-in) forwards; }');
     // R1255: the notices panel is tweened by GSAP from its bell (usePanelPresence), 200ms in and 100ms out.
     expect(css).toContain(".notice-panel { transform-origin: top right; }");
-    expect(src("components/shell/NoticesBell.tsx")).toContain("usePanelPresence(open, panel,");
+    expect(src("components/shell/NoticesBell.tsx")).toContain("usePanelPresence(open && !glass, panel,");
   });
   test("the drawer keeps search (moved off the bar) and opens it after it has gone", () => {
     const drawer = src("components/shell/MobileDrawer.tsx");
@@ -120,9 +120,9 @@ describe("1105 phone top bar", () => {
     expect(drawer).toMatch(/if \(searching\.current\) \{\s*e\.preventDefault\(\);\s*searching\.current = false;\s*openPalette\(\);/);
   });
   test("the notices panel never runs past a short phone", () => {
-    const bell = src("components/shell/NoticesBell.tsx");
-    expect(bell).toContain('document.querySelector("nav.mtab")?.getBoundingClientRect()');
-    expect(bell).toContain("maxHeight: Math.max(200, Math.min(520, floor - r.bottom - 8))");
+    // R1631: on phones and tablets it is the menu's full-screen glass; its list scrolls between the fixed rows.
+    expect(src("components/shell/NoticesBell.tsx")).toContain('const glass = placement === "below";');
+    expect(src("components/shell/GlassScreen.tsx")).toContain("min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain");
   });
 });
 

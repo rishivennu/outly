@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { FX, T } from "@/lib/motion/tokens";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "./ui";
+import { GlassScreen, useGlassWidth } from "@/components/shell/GlassScreen";
 import { chime, setSound, soundOn, SOUND_EVENT } from "@/lib/client/live-sound";
 import { BadgeCount, BellShake, useArrivalShake } from "@/components/ui/easy/NotificationBell";
 
@@ -40,6 +41,9 @@ function ago(iso: string) {
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   return `${Math.floor(s / 86400)}d`;
 }
+
+/** On the glass, the tools match the X beside them. */
+const TOOL = "h-11 w-11 text-foreground/70 [&_svg]:h-5 [&_svg]:w-5";
 
 type Pos = { top: number; right: number; width: number; maxHeight: number };
 
@@ -74,6 +78,9 @@ export function Bell({ role }: { role: AdminRole }) {
   const id = useId();
   const path = usePathname();
   const reduce = useReducedMotion();
+  // R1631: under 1024px the list is the menu's frosted screen; from there up, the panel under the bell.
+  const glass = useGlassWidth();
+  const close = useCallback(() => setOpen(false), []);
   // Portals need <body>, which the server render does not have.
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -171,7 +178,7 @@ export function Bell({ role }: { role: AdminRole }) {
   }, []);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || glass) return;
     place();
     window.addEventListener("resize", place);
     // The bar is sticky, so scrolling never moves the bell; this only matters if something above it changes height.
@@ -180,10 +187,10 @@ export function Bell({ role }: { role: AdminRole }) {
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place);
     };
-  }, [open, place]);
+  }, [open, glass, place]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || glass) return; // Radix does all of this for the glass
     panel.current?.focus({ preventScroll: true });
     const close = (back: boolean) => {
       setOpen(false);
@@ -201,7 +208,7 @@ export function Bell({ role }: { role: AdminRole }) {
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("pointerdown", onDown);
     };
-  }, [open]);
+  }, [open, glass]);
 
   useEffect(() => setOpen(false), [path]);
 
@@ -216,6 +223,50 @@ export function Bell({ role }: { role: AdminRole }) {
     setSeen(top);
     void fetch("/api/admin/events", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ seenAt: top }) }).catch(() => {});
   };
+
+  const tools = (
+    <>
+      {can(role, "live") && (
+        <Tooltip text={sound ? "Sound on" : "Sound off"} side="bottom" className={cn("ml-auto flex shrink-0", TOUCH_TIP)}>
+          <Button type="button" variant="ghost" size={glass ? null : "icon"} className={cn(glass && TOOL)} aria-pressed={sound} aria-label={sound ? "Live chat sound on. Turn it off" : "Live chat sound off. Turn it on"} onClick={() => setSound(!sound)}>
+            {sound ? <Volume2 className="h-4 w-4" aria-hidden /> : <VolumeX className="h-4 w-4" aria-hidden />}
+          </Button>
+        </Tooltip>
+      )}
+      <Tooltip text="Alert settings" side="bottom" className={cn("flex shrink-0", !can(role, "live") && "ml-auto", TOUCH_TIP)}>
+        <Button asChild variant="ghost" size={glass ? null : "icon"} className={cn(glass && TOOL)}>
+          <Link href="/admin/alerts" aria-label="Alert settings and devices" onClick={() => setOpen(false)}>
+            <Settings2 className="h-4 w-4" aria-hidden />
+          </Link>
+        </Button>
+      </Tooltip>
+    </>
+  );
+  const rows = (
+    <>
+      {events.length === 0 && <li className={cn("px-3 py-8 text-center", glass ? "text-[16px] leading-relaxed text-foreground/70" : "text-[13px] text-muted-foreground")}>Nothing yet. New creators, payments, tickets and problems show up here{role === "support" ? " (tickets for your role)" : ""}.</li>}
+      {events.map((e) => {
+        const Icon = iconOf(e.kind);
+        const alarm = bad(e.kind);
+        const inner = (
+          <span className={cn("flex gap-3 rounded-2xl transition-colors [@media(hover:hover)]:hover:bg-foreground/[0.05]", glass ? "p-3 active:bg-foreground/[0.09]" : "px-2.5 py-2.5", when(e) > seen && "bg-lime/[0.07]")}>
+            <span className={cn("grid shrink-0 place-items-center rounded-full", glass ? "h-10 w-10" : "mt-0.5 h-8 w-8", alarm ? "bg-destructive/15 text-destructive" : "bg-lime/15 text-lime-ink")}>
+              <Icon className={glass ? "h-[18px] w-[18px]" : "h-4 w-4"} aria-hidden />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className={cn("flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-medium leading-snug [overflow-wrap:anywhere]", glass ? "text-[16px]" : "text-[13.5px]")}>
+                {e.title}
+                {(e.count ?? 1) > 1 && <span className={cn("inline-flex h-5 items-center rounded-full px-2 font-semibold tabular", glass ? "bg-foreground/[0.1] text-[12.5px] text-foreground/80" : "bg-secondary text-[11.5px] text-muted-foreground")}>{e.count} times</span>}
+              </span>
+              {e.body && <span className={cn("mt-0.5 line-clamp-2 leading-snug [overflow-wrap:anywhere]", glass ? "text-[14px] text-foreground/70" : "text-[12px] text-muted-foreground")}>{e.body}</span>}
+            </span>
+            <span className={cn("shrink-0", glass ? "pt-0.5 text-[13px] text-foreground/70" : "text-[11px] text-muted-foreground")}>{ago(when(e))}</span>
+          </span>
+        );
+        return <li key={e.id}>{e.href ? <Link href={e.href} onClick={() => setOpen(false)} className="block rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">{inner}</Link> : inner}</li>;
+      })}
+    </>
+  );
 
   return (
     <>
@@ -242,7 +293,7 @@ export function Bell({ role }: { role: AdminRole }) {
       {mounted &&
         createPortal(
           <AnimatePresence>
-            {open && pos && (
+            {open && !glass && pos && (
               <motion.div
                 ref={panel}
                 id={`${id}-panel`}
@@ -260,20 +311,7 @@ export function Bell({ role }: { role: AdminRole }) {
                     <h2 id={`${id}-h`} className="font-display text-[15px] font-semibold">Alerts</h2>
                     <p className="text-[11.5px] text-muted-foreground">Checked every 30 seconds</p>
                   </div>
-                  {can(role, "live") && (
-                    <Tooltip text={sound ? "Sound on" : "Sound off"} side="bottom" className={cn("ml-auto flex shrink-0", TOUCH_TIP)}>
-                      <Button type="button" variant="ghost" size="icon" aria-pressed={sound} aria-label={sound ? "Live chat sound on. Turn it off" : "Live chat sound off. Turn it on"} onClick={() => setSound(!sound)}>
-                        {sound ? <Volume2 className="h-4 w-4" aria-hidden /> : <VolumeX className="h-4 w-4" aria-hidden />}
-                      </Button>
-                    </Tooltip>
-                  )}
-                  <Tooltip text="Alert settings" side="bottom" className={cn("flex shrink-0", !can(role, "live") && "ml-auto", TOUCH_TIP)}>
-                    <Button asChild variant="ghost" size="icon">
-                      <Link href="/admin/alerts" aria-label="Alert settings and devices" onClick={() => setOpen(false)}>
-                        <Settings2 className="h-4 w-4" aria-hidden />
-                      </Link>
-                    </Button>
-                  </Tooltip>
+                  {tools}
                   <Tooltip text="Close" side="bottom" className={cn("flex shrink-0", TOUCH_TIP)}>
                     <Button type="button" variant="ghost" size="icon" aria-label="Close notifications" onClick={() => { setOpen(false); btn.current?.focus(); }}>
                       <X className="h-4 w-4" aria-hidden />
@@ -281,33 +319,16 @@ export function Bell({ role }: { role: AdminRole }) {
                   </Tooltip>
                 </div>
                 <ul data-lenis-prevent className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
-                  {events.length === 0 && <li className="px-3 py-8 text-center text-[13px] text-muted-foreground">Nothing yet. New creators, payments, tickets and problems show up here{role === "support" ? " (tickets for your role)" : ""}.</li>}
-                  {events.map((e) => {
-                    const Icon = iconOf(e.kind);
-                    const alarm = bad(e.kind);
-                    const inner = (
-                      <span className={cn("flex gap-3 rounded-2xl px-2.5 py-2.5 transition-colors hover:bg-foreground/[0.05]", when(e) > seen && "bg-lime/[0.07]")}>
-                        <span className={cn("mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full", alarm ? "bg-destructive/15 text-destructive" : "bg-lime/15 text-lime-ink")}>
-                          <Icon className="h-4 w-4" aria-hidden />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13.5px] font-medium leading-snug">
-                            {e.title}
-                            {(e.count ?? 1) > 1 && <span className="inline-flex h-5 items-center rounded-full bg-secondary px-2 text-[11.5px] font-semibold text-muted-foreground tabular">{e.count} times</span>}
-                          </span>
-                          {e.body && <span className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">{e.body}</span>}
-                        </span>
-                        <span className="shrink-0 text-[11px] text-muted-foreground">{ago(when(e))}</span>
-                      </span>
-                    );
-                    return <li key={e.id}>{e.href ? <Link href={e.href} onClick={() => setOpen(false)}>{inner}</Link> : inner}</li>;
-                  })}
+                  {rows}
                 </ul>
               </motion.div>
             )}
           </AnimatePresence>,
           document.body,
         )}
+      <GlassScreen open={open && glass} onClose={close} id={glass ? `${id}-panel` : undefined} title="Notifications" closeLabel="Close notifications" admin="classic" returnFocus={btn} head={{ note: "Checked every 30 s", actions: tools }}>
+        <ul className="flex flex-col gap-0.5 pt-2">{rows}</ul>
+      </GlassScreen>
     </>
   );
 }

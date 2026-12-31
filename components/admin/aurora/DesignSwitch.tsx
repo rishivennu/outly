@@ -97,7 +97,7 @@ export function useDesignSwitch() {
   return { switchTo, pending };
 }
 
-export function DesignSwitch({ current, className, label = false }: { current: AdminDesign; className?: string; label?: boolean }) {
+export function DesignSwitch({ current, className, label = false }: { current: AdminDesign; className?: string; /** true: the other design's name; or the words to show. */ label?: boolean | string }) {
   const { switchTo, pending } = useDesignSwitch();
   const next: AdminDesign = current === "aurora" ? "classic" : "aurora";
   const Icon = next === "aurora" ? Sparkles : LayoutPanelLeft;
@@ -114,7 +114,7 @@ export function DesignSwitch({ current, className, label = false }: { current: A
       className={cn("min-h-11 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring", label && "min-w-11 gap-2 px-3", className)}
     >
       <Icon className="h-4 w-4" aria-hidden />
-      {label && <span>{DESIGN_LABEL[next].name}</span>}
+      {label && <span>{typeof label === "string" ? label : DESIGN_LABEL[next].name}</span>}
     </Button>
   );
 }

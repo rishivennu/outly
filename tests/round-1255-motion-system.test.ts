@@ -106,7 +106,7 @@ describe("R1255 source rules", () => {
 
   test("self-mounted panels close with GSAP (interruptible), not CSS keyframes, and go inert at once", () => {
     const bell = read("components/shell/NoticesBell.tsx");
-    expect(bell).toContain("usePanelPresence(open, panel,");
+    expect(bell).toContain("usePanelPresence(open && !glass, panel,");
     expect(bell).toContain("{shown &&");
     expect(css).not.toMatch(/\.notice-panel \{[^}]*animation: np-in/);
     expect(hooks).toContain("el.inert = true;");

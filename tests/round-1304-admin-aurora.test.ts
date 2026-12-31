@@ -101,11 +101,11 @@ describe("R1304 Aurora shell", () => {
     expect(nav).toContain("can(role, n.area)");
     expect(nav).toContain('"Content Studio": "Content"');
   });
-  test("the drawer is a Radix dialog inside the aurora scope with a title", () => {
-    expect(drawer).toContain('import * as Dialog from "@radix-ui/react-dialog"');
-    expect(drawer).toContain("admin-layer aurora");
-    expect(drawer).toContain("<Dialog.Title");
-    expect(drawer).toContain("au-sheet");
+  test("the drawer is the shared glass menu inside the aurora scope", () => {
+    // R1631: no bottom sheet any more; AdminMenu (GlassScreen, a Radix dialog with a title) for both designs.
+    expect(drawer).toContain("<AdminMenu\n      design=\"aurora\"");
+    expect(read("components/shell/GlassScreen.tsx")).toContain('admin === "aurora" && "aurora"');
+    expect(css).not.toContain("au-sheet");
   });
 });
 
@@ -182,7 +182,7 @@ describe("R1304 Aurora theme", () => {
     expect(css).toMatch(/^\.admin-root\.aurora,\n\.admin-layer\.aurora \{[^}]*--background:/m);
     expect(css).toMatch(/^\.dark \.admin-root\.aurora,\n\.dark \.admin-layer\.aurora \{[^}]*--background:/m);
     expect(css).toMatch(/^\.dark \.admin-root\.aurora,\n\.dark \.admin-layer\.aurora \{[^}]*--card:/m);
-    for (const sel of [".admin-root.aurora::before", ".au-header", ".au-pill[aria-current]", ".au-tab", ".au-ink", ".admin-card", ".kpi-card", ".au-hero", ".au-delta[data-tone=\"up\"]", ".atable", ".au-sheet", ".au-sheet-handle", ".au-chip", ".au-brand-pill"]) expect(css).toContain(sel);
+    for (const sel of [".admin-root.aurora::before", ".au-header", ".au-pill[aria-current]", ".au-tab", ".au-ink", ".admin-card", ".kpi-card", ".au-hero", ".au-delta[data-tone=\"up\"]", ".atable", ".au-chip", ".au-brand-pill"]) expect(css).toContain(sel);
     expect(css).toContain("@media (prefers-reduced-motion: reduce)");
     expect(css).toContain("@media (prefers-reduced-transparency: reduce)");
     expect(css).toContain('html[data-contrast="more"]');

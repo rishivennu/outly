@@ -77,14 +77,10 @@ describe("R1500 sweep: a dialog that animates out and holds a layout pill uses t
       const s = read(f);
       return s.includes("<AnimatePresence") && s.includes("<Dialog.Portal forceMount") && /layoutId=/.test(s);
     });
-    // AdminShell: the pill is only on the desktop sidebar; the drawer's NavList passes no layoutId (pinned below).
-    const SAFE = ["components/admin/AdminShell.tsx"];
-    expect(risky.sort()).toEqual(["components/admin/AdminShell.tsx", "components/shell/AppChrome.tsx", "components/ui/easy/CommandMenu.tsx"]);
-    for (const f of risky.filter((f) => !SAFE.includes(f))) expect(read(f)).toContain("<PresenceBoundary>");
-    const admin = read("components/admin/AdminShell.tsx");
-    const drawer = admin.slice(admin.indexOf("<Dialog.Portal forceMount>"), admin.lastIndexOf("</Dialog.Portal>"));
-    expect(drawer).toContain("<NavList role={admin.role} path={navPath} badges={badges} onNavigate={() => setOpen(false)} />");
-    expect(drawer).not.toContain("layoutId");
+    // R1631: AdminShell is off this list: its drawer is the CSS-animated glass menu (AdminMenu), no framer in it.
+    expect(risky.sort()).toEqual(["components/shell/AppChrome.tsx", "components/ui/easy/CommandMenu.tsx"]);
+    for (const f of risky) expect(read(f)).toContain("<PresenceBoundary>");
+    expect(read("components/admin/AdminMenu.tsx")).not.toContain("layoutId");
   });
   test("the date picker still has its remounting pill, and both places it opens in are covered", () => {
     expect(read("components/shared/DateTimePicker.tsx")).toContain('layoutId="dtp-day-pill"');
