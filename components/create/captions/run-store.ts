@@ -1,10 +1,12 @@
 import { api, ApiError, offerUpgrade } from "@/lib/client/api";
 import { audioChunks, burnCaptions, postChunk, type AudioChunk, type ChunkAnswer } from "@/lib/client/captions";
+import type { DeviceNews } from "@/lib/client/on-device-asr";
 import { cuesFromScript, type CaptionPos, type CaptionStyle, type Cue } from "@/lib/captions/cues";
 import { readTrack, type CaptionTrack, type CaptionView } from "@/lib/captions/edit";
 import { exportCues, clampOffset } from "@/lib/captions/offset";
 import { clampSize, SIZE_BASE } from "@/lib/captions/size";
 import { runChunks } from "@/lib/captions/run";
+import { languageName } from "@/lib/captions/languages";
 import { mergeSubtitleRules, type Word } from "@/lib/captions/subtitle-engine";
 import { buildCues, followTrack, keepEnglish, spliceSpan, spliceWords, stitchWords } from "@/lib/captions/timing";
 import { translateWindows } from "@/lib/captions/translate-core";
@@ -17,7 +19,12 @@ import { clearMarker, readMarker, restartAction, sessionStore, writeMarker, type
  * comes in, when /create closes, or when the tab is closed or reloaded.
  */
 
-export type Busy = null | { kind: "transcribe"; done: number; total: number } | { kind: "burn"; p: number } | { kind: "translate" };
+/**
+ * R1633: `pack` = the one-time download before this device can hear that language; `part` = how far into the part it is
+ * hearing now. Both 0 to 1, and only for captions heard on the device.
+ */
+export type Transcribing = { kind: "transcribe"; done: number; total: number; pack?: { lang: string; share: number }; part?: number };
+export type Busy = null | Transcribing | { kind: "burn"; p: number } | { kind: "translate" };
 export type Tracks = { orig: Cue[]; en: Cue[] | null; view: CaptionView };
 /** A part of the video whose chunk did not come back: shown with a retry, the rest of the captions still count. */
 export type Gap = { index: number; from: number; to: number };
@@ -121,9 +128,18 @@ export function trackOf(s: CaptionState): CaptionTrack | null {
   return { v: 1, cues: showing, style: s.style, pos: s.pos, ...(s.heard ? { lang: s.heard } : {}), ...(s.offset ? { offset: s.offset } : {}), ...(s.size !== SIZE_BASE ? { size: s.size } : {}), ...both };
 }
 
+/** R1633: what a transcribe shows on its card: the one-time download under its own name, else how much of the video is done. */
+export function transcribeCard(b: Transcribing): { title: string; percent: number | null; detail?: string } {
+  if (b.pack) return { title: `Getting ${languageName(b.pack.lang)} ready`, percent: b.pack.share * 100, detail: "First time only" };
+  if (b.total === 0) return { title: "Extracting audio", percent: null };
+  return { title: "Transcribing", percent: (Math.min(b.total, b.done + (b.part ?? 0)) / b.total) * 100, detail: b.total > 1 ? `${b.done} of ${b.total} parts` : "One part" };
+}
+const packText = (p: NonNullable<Transcribing["pack"]>) => `Getting ${languageName(p.lang)} ready ${Math.round(p.share * 100)}%`;
+
 /** The journey pill: what the run is doing, or how it ended. null = nothing to say. */
 export function runPill(s: Pick<CaptionState, "busy" | "outcome"> & { pendingBurn?: File | null; interrupted?: CaptionState["interrupted"] }): string | null {
   const b = s.busy;
+  if (b?.kind === "transcribe" && b.pack) return packText(b.pack);
   if (b?.kind === "transcribe") return b.total > 1 ? `Transcribing, ${b.done} of ${b.total} parts` : b.total === 1 ? "Transcribing" : "Extracting audio";
   if (b?.kind === "translate") return "Translating";
   if (b?.kind === "burn") return `Adding captions ${Math.round(b.p * 100)}%`;
@@ -139,7 +155,7 @@ export function runPill(s: Pick<CaptionState, "busy" | "outcome"> & { pendingBur
 export function runLine(s: Pick<CaptionState, "busy">): string | null {
   const b = s.busy;
   if (!b) return null;
-  const what = b.kind === "transcribe" ? (b.total > 1 ? `Transcribing, ${b.done} of ${b.total} parts ready` : b.total === 1 ? "Transcribing" : "Extracting audio") : b.kind === "translate" ? "Translating your captions" : `Adding captions ${Math.round(b.p * 100)}%`;
+  const what = b.kind === "transcribe" && b.pack ? packText(b.pack) : b.kind === "transcribe" ? (b.total > 1 ? `Transcribing, ${b.done} of ${b.total} parts ready` : b.total === 1 ? "Transcribing" : "Extracting audio") : b.kind === "translate" ? "Translating your captions" : `Adding captions ${Math.round(b.p * 100)}%`;
   return `${what}. They keep going on every step; a reload stops them.`;
 }
 
@@ -389,7 +405,14 @@ export function createCaptionStore(deps: Partial<Deps> = {}) {
           const rest: Gap[] = todo.filter((i) => !landed.has(i)).map((i) => ({ index: i, ...span(i) }));
           set({ gaps: rest, ...(why === "stopped" && rest.length ? { note: `Stopped with ${landed.size} of ${todo.length} parts back. Retry the rest below.` } : {}) });
         };
-        const out = await runChunks(send, (i, signal) => d.postChunk(all[i], { ref: ref(), run: run.run, lang: run.lang }, signal), {
+        // R1633: what this device says while it gets ready or hears a part. News after Stop, or from an older run, is dropped.
+        const onNews = (n: DeviceNews) => {
+          const b = state.busy;
+          if (abort !== ctrl || ctrl.signal.aborted || b?.kind !== "transcribe") return;
+          const pack = n.pack === undefined ? undefined : { lang: n.lang, share: n.pack };
+          set({ busy: { kind: "transcribe", done: b.done, total: b.total, ...(pack ? { pack } : {}), ...(n.part || b.part ? { part: Math.max(b.part ?? 0, Math.min(0.99, n.part ?? 0)) } : {}) } });
+        };
+        const out = await runChunks(send, (i, signal) => d.postChunk(all[i], { ref: ref(), run: run.run, lang: run.lang, parts: all.length }, signal, onNews), {
           signal: ctrl.signal,
           onResult: showPart,
           onDone: (_, done) => abort === ctrl && set({ busy: { kind: "transcribe", done: quiet.length + done, total: todo.length } }),

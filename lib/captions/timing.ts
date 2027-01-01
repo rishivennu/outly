@@ -112,6 +112,12 @@ export function checkChunkWords(raw: unknown, duration: number, offset = 0): Chu
 }
 
 const norm = (w: string) => w.toLowerCase().normalize("NFKC").replace(/[\p{P}\p{S}\s]+/gu, "");
+/** R1633: could two spellings be one spoken word? In two scripts, yes ("ట్రెకింగ్", "trekking"); in one script only with the same first letter. */
+const scriptOf = (w: string) => (/[a-z]/i.test(w) ? "latin" : String((w.codePointAt(0) ?? 0) >> 7));
+const alike = (a: string, b: string) => {
+  const [x, y] = [norm(a), norm(b)];
+  return !!x && !!y && (scriptOf(x) !== scriptOf(y) || x[0] === y[0]);
+};
 const mid = (w: Word) => (w.s + w.e) / 2;
 
 /** Words from overlapping chunks -> one whole-video list: each chunk owns [from, to); a word heard by both is kept once. */
@@ -119,14 +125,17 @@ export function stitchWords(parts: { from: number; to: number; words: Word[] }[]
   const out: Word[] = [];
   for (const p of [...parts].sort((a, b) => a.from - b.from)) {
     const base = out.length;
+    const same = (a: Word, w: Word) => norm(a.w) === norm(w.w) && Math.abs(mid(a) - mid(w)) < 1;
     for (const w of p.words) {
       const m = mid(w);
       if (m >= p.to || m < p.from - overlap / 2) continue;
       if (base && m < p.from + overlap / 2) {
-        const k = norm(w.w);
         let dup = false;
         for (let i = base - 1; i >= 0 && out[i].e > w.s - 1.5; i--) {
-          if (norm(out[i].w) === k && Math.abs(mid(out[i]) - m) < 1) {
+          // R1633: the same sound written another way by the next part ("ట్రెకింగ్", then "trekking"): it fills the same moment, and no other word of that part is its copy.
+          const shared = Math.min(out[i].e, w.e) - Math.max(out[i].s, w.s);
+          const sound = alike(out[i].w, w.w) && shared > 0 && shared >= 0.6 * Math.max(out[i].e - out[i].s, w.e - w.s) && !p.words.some((x) => x !== w && same(out[i], x));
+          if (same(out[i], w) || sound) {
             dup = true;
             break;
           }

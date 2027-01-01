@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { json, route, HttpError } from "@/lib/http";
 import { chargeRun, transcribeWav, type Transcript } from "@/lib/ai/transcribe";
+import { deviceHint, onDeviceFor } from "@/lib/ai/on-device";
 import { assertCaptionVideo } from "@/lib/billing/entitlements";
 import { realUserId } from "@/lib/auth";
 import { LANG_RE } from "@/lib/captions/languages";
@@ -37,7 +38,7 @@ async function join(job: Job, signal: AbortSignal) {
   }
 }
 
-/** POST raw audio/wav (one chunk). ?offset=seconds into the video, &duration=chunk length, &ref=video, &run=this run, &chunk=index, &lang=spoken language hint. */
+/** POST raw audio/wav (one chunk). ?offset=seconds into the video, &duration=chunk length, &ref=video, &run=this run, &chunk=index, &lang=spoken language hint, &device=1 when this browser can hear it itself (R1633). */
 export const POST = route(
   async (req, { user }) => {
     // The model's tries get what is left of maxDuration after the body, the checks and the charge.
@@ -63,8 +64,14 @@ export const POST = route(
     // the same chunk number with different audio is new work and is metered as such.
     const h = createHash("sha256").update(new Uint8Array(buf)).digest("hex").slice(0, 16);
     const key = `${uid}|${ref}|${run}|${q.get("chunk") ?? offset}|${lang}|${h}`;
+    // R1633: with the answer, the links to hear the same part on the device. Added per request: the answer itself is shared.
+    const wants = q.get("device") === "1" && onDeviceFor(user);
+    const answer = async (t: Transcript) => {
+      const device = wants ? await deviceHint(lang, t) : null;
+      return json(device ? { ...t, device } : t);
+    };
     const same = inflight.get(key);
-    if (same) return json(await join(same, req.signal));
+    if (same) return answer(await join(same, req.signal));
 
     // Metering comes last, just before the model call, so a rejected request never uses the allowance.
     // Counts per video (ref), not per chunk: a 3-minute clip sent in 60 s chunks uses one allowance.
@@ -86,7 +93,7 @@ export const POST = route(
     const job: Job = { work, waiters: 0, ctl };
     inflight.set(key, job);
     try {
-      return json(await join(job, req.signal));
+      return await answer(await join(job, req.signal));
     } finally {
       if (inflight.get(key) === job) inflight.delete(key);
     }

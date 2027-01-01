@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Captions, Clock, Download, Loader2, Lock, Plus, Rot
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/field";
 import { RunCard, transcribeSteps } from "@/components/create/captions/RunCard";
+import { transcribeCard } from "@/components/create/captions/run-store";
 import { languageName } from "@/lib/captions/languages";
 import { drawCue, recorderType, sampleText } from "@/lib/client/captions";
 import { CAPTION_STYLES, cueAt, toSrt, type CaptionPos, type Cue } from "@/lib/captions/cues";
@@ -355,10 +356,8 @@ export function CaptionBurner({ src, file, filename, duration, session, onBurned
             <RunCard
               compact
               className="mt-4"
-              title={busy.total === 0 ? "Extracting audio" : "Transcribing"}
+              {...transcribeCard(busy)}
               chip={spoken ? languageName(spoken) : undefined}
-              percent={busy.total === 0 ? null : (busy.done / busy.total) * 100}
-              detail={busy.total > 1 ? `${busy.done} of ${busy.total} parts` : busy.total === 1 ? "One part" : undefined}
               steps={transcribeSteps(busy)}
               onStop={() => store.stop()}
             />

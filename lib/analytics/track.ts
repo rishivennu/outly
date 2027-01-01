@@ -20,7 +20,9 @@ export type AnalyticsEvent =
   | "glass_intro_shown"
   | "glass_intro_try"
   | "glass_intro_later"
-  | "ui_style_changed";
+  | "ui_style_changed"
+  // R1633: a caption part heard on the device, or why Whisper's words were used. Props: outcome, why, language, audio_s, took_s.
+  | "captions_on_device";
 export type EventProps = Record<string, string | number | boolean | null | undefined>;
 
 /** Same storage key CookieConsent.tsx writes; read here so this module stays free of React. */

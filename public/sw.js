@@ -20,7 +20,9 @@ const SHARE = "outly-share";
    email fonts). The kept copy answers at once and the network refreshes it in the background, so a relaunch, or
    a day later when the browser's own copy has expired, paints the welcome art without a round trip. At most 40. */
 const ASSETS = "outly-assets-v1";
-const CURRENT = [CACHE, STATIC, PAGES, SHARE, ASSETS];
+/* R1633: the speech files for captions heard on this device (public/asr/worker.js fills it). Listed so an update keeps them. */
+const ASR = "outly-asr-v1";
+const CURRENT = [CACHE, STATIC, PAGES, SHARE, ASSETS, ASR];
 const STATIC_MAX = 150;
 const ASSETS_MAX = 40;
 const ASSET = /^\/(brand|samples)\/(?!app\/|email\/)[\w./-]+\.(webp|avif|png|jpg|jpeg|svg|gif)$/;

@@ -14,6 +14,8 @@ import type { Source } from "mediabunny";
 import type { Word } from "@/lib/captions/subtitle-engine";
 import type { LineRules } from "@/lib/ai/transcribe";
 import { directSrc } from "@/lib/client/media-src";
+import { readDeviceHint, type DeviceHint } from "@/lib/captions/asr-pack";
+import { deviceAsr, LONG_PACE, PACK_PATIENCE_MS, type DeviceNews } from "@/lib/client/on-device-asr";
 
 const RATE = 16_000;
 export const CHUNK_SECONDS = CHUNK_STEP;
@@ -184,14 +186,42 @@ export async function audioChunks(src: string | Blob, signal?: AbortSignal): Pro
 
 export type ChunkAnswer = { words: Word[]; language: string; lines?: LineRules };
 
-/** One chunk to /api/ai/transcribe. `run` ties the chunks of one press together, so the run is charged once. */
-export async function postChunk(c: AudioChunk, q: { ref: string; run: string; lang?: string }, signal: AbortSignal): Promise<ChunkAnswer> {
+/** R1633: runs whose words this device hears itself, and until when a part may wait for the one-time download. */
+type DeviceRun = { hint: DeviceHint; lines?: LineRules; until: number };
+const deviceRuns = new Map<string, DeviceRun>();
+const RUNS_KEPT = 20;
+/** More parts than this (a minute each) is a long video: only a quick device hears it all itself. */
+const LONG_PARTS = 10;
+const FEW = 0.4;
+
+/**
+ * One chunk -> its words. `run` ties the chunks of one press together, so the run is charged once.
+ * R1633: the first chunk always goes to /api/ai/transcribe (the charge, the plan limit, the language and Whisper's words).
+ * When its answer says this device may hear Telugu, Hindi or Tamil itself, the same chunk is heard again here, and the
+ * run's other chunks are heard here first. A chunk the device can't do gets Whisper's words, as before.
+ */
+export async function postChunk(c: AudioChunk, q: { ref: string; run: string; lang?: string; parts?: number }, signal: AbortSignal, onNews?: (n: DeviceNews) => void, ears: Pick<ReturnType<typeof deviceAsr>, "hear" | "able"> = deviceAsr()): Promise<ChunkAnswer> {
+  const known = deviceRuns.get(q.run);
+  const maxPace = (q.parts ?? 0) > LONG_PARTS ? LONG_PACE : undefined;
+  if (known) {
+    const words = await ears.hear(c, known.hint, signal, { until: known.until, maxPace, onNews });
+    if (words) return { words, language: known.hint.lang, lines: known.lines };
+  }
   const qs = new URLSearchParams({ offset: String(c.offset), duration: String(c.duration), ref: q.ref, run: q.run, chunk: String(c.index) });
   if (q.lang && q.lang !== "auto") qs.set("lang", q.lang);
+  if (!known && ears.able()) qs.set("device", "1");
   const r = await fetch(`/api/ai/transcribe?${qs}`, { method: "POST", body: c.blob, headers: { "content-type": "audio/wav" }, credentials: "same-origin", signal });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new ChunkFailure(j.error ?? "Transcription didn't come back.", r.status, j.code ?? "", { ...j, retryAfter: Number(r.headers.get("retry-after")) || Number(j.retryAfter) || 0 });
-  return { words: Array.isArray(j.words) ? j.words : [], language: typeof j.language === "string" ? j.language : "", lines: j.lines };
+  const heard: ChunkAnswer = { words: Array.isArray(j.words) ? j.words : [], language: typeof j.language === "string" ? j.language : "", lines: j.lines };
+  const hint = known ? null : readDeviceHint(j.device);
+  if (!hint) return heard;
+  const run: DeviceRun = deviceRuns.get(q.run) ?? { hint, lines: heard.lines, until: Date.now() + PACK_PATIENCE_MS };
+  deviceRuns.set(q.run, run);
+  if (deviceRuns.size > RUNS_KEPT) deviceRuns.delete(deviceRuns.keys().next().value!);
+  const words = await ears.hear(c, hint, signal, { until: run.until, maxPace, onNews });
+  // A few words where Whisper heard many: music over the voice, most likely. Whisper's are kept for this part.
+  return words && words.length >= heard.words.length * FEW ? { ...heard, words, language: hint.lang } : heard;
 }
 
 /** MP4 only: Reels and the upload checks need MP4, so a WebM-only browser gets the .srt download instead. */

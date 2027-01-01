@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useState, useSyncExternalStore } 
 import { cn } from "@/lib/utils";
 import { languageName } from "@/lib/captions/languages";
 import { RunCard, transcribeSteps } from "./RunCard";
-import { createCaptionStore, INTERRUPTED_PILL, PILL_TIP, runLine, runPill, type CaptionState, type CaptionStore } from "./run-store";
+import { createCaptionStore, INTERRUPTED_PILL, PILL_TIP, runLine, runPill, transcribeCard, type CaptionState, type CaptionStore } from "./run-store";
 
 const Ctx = createContext<CaptionStore | null>(null);
 
@@ -74,10 +74,8 @@ export function TranscribeRun({ className }: { className?: string }) {
     <RunCard
       compact
       className={className}
-      title={busy.total === 0 ? "Extracting audio" : "Transcribing"}
+      {...transcribeCard(busy)}
       chip={spoken ? languageName(spoken) : undefined}
-      percent={busy.total === 0 ? null : (busy.done / busy.total) * 100}
-      detail={busy.total > 1 ? `${busy.done} of ${busy.total} parts` : busy.total === 1 ? "One part" : undefined}
       steps={transcribeSteps(busy)}
       onStop={() => store.stop()}
     />

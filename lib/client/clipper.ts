@@ -101,15 +101,22 @@ async function transcribeJob(job: JobView, src: string | Blob, o: TranscribeOpts
     const words: Word[] = [];
     let language = "";
     let lastBeat = Date.now();
+    let landed = 0;
+    let shown = 0;
     const beat = async (done: number) => {
       if (Date.now() - lastBeat < HEARTBEAT_MS) return;
       lastBeat = Date.now();
       await beatNow(Math.min(0.99, done / talking.length));
     };
     const run = `clip-${job.id}-${Date.now().toString(36)}`;
+    // R1633: a part heard on this device can take most of a minute (longer the first time), so the job keeps its heartbeat meanwhile.
+    const partBeat = setInterval(() => void beat(landed), HEARTBEAT_MS);
     const out = await runChunks(
       talking.map(([, i]) => i),
-      (i, signal) => postChunk(all[i] as AudioChunk, { ref: job.mediaId ?? job.id, run, lang: o.lang }, signal),
+      (i, signal) =>
+        postChunk(all[i] as AudioChunk, { ref: job.mediaId ?? job.id, run, lang: o.lang, parts: talking.length }, signal, (n) => {
+          if (n.part && !signal.aborted) o.onProgress((shown = Math.max(shown, Math.min(0.99, (landed + Math.min(0.95, n.part)) / talking.length))), { done: landed, total: talking.length });
+        }),
       {
         signal: o.signal,
         onResult: (_, a) => {
@@ -117,11 +124,12 @@ async function transcribeJob(job: JobView, src: string | Blob, o: TranscribeOpts
           if (!language && a.language) language = a.language;
         },
         onDone: (_, done, total) => {
+          landed = done;
           o.onProgress(Math.min(0.99, done / total), { done, total });
           void beat(done);
         },
       },
-    );
+    ).finally(() => clearInterval(partBeat));
     if (o.signal.aborted) throw new DOMException("Cancelled", "AbortError");
     if (out.fatal) throw new ApiError(out.fatal.status, out.fatal.message, out.fatal.code);
     if (!out.results.size) throw new ApiError(out.failed[0]?.error.status ?? 502, out.failed[0]?.error.message ?? "Transcription didn't come back.", out.failed[0]?.error.code);

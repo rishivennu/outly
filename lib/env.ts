@@ -120,6 +120,8 @@ const schema = z.object({
   X_CLIENT_SECRET: z.string().optional().default(""),
   /** R1622: who writes captions in Indian languages first: "" = the normal order (NVIDIA), "gemini" = Gemini's light models, NVIDIA behind them. */
   INDIC_CAPTIONS_FIRST: z.enum(["", "gemini"]).optional().default(""),
+  /** R1633: whose Telugu, Hindi and Tamil captions are heard on their own device: "" = nobody, sign-in emails (comma separated) = those people, "all". */
+  ON_DEVICE_CAPTIONS: z.string().optional().default(""),
   GEMINI_API_KEY: z.string().optional().default(""),
   /** Moonshot (Kimi) key: a second AI provider, raced against Gemini when Gemini is slow or failing. Empty = Gemini only. */
   KIMI_API_KEY: z.string().optional().default(""),
