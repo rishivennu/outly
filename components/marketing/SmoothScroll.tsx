@@ -20,6 +20,8 @@ const LET_GO = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
  * 1137: arriving on /#section from another page, the browser jumps to the section once, then the sections above it
  * finish laying out (the scroll scenes add their pin spacing) and push it a screen or more down. Keep it in place
  * while the page settles (up to 2.5 s), and let go the moment the visitor scrolls or taps themselves.
+ * R1637: the browser's own place keeping is off meanwhile. It follows a line inside the section, and when that line moved
+ * as it came in, the browser scrolled the page 32px past the section on phones.
  */
 function holdAnchor(id: string) {
   let el: HTMLElement | null = null;
@@ -30,6 +32,7 @@ function holdAnchor(id: string) {
   }
   if (!el || typeof ResizeObserver === "undefined") return;
   const target = el;
+  const page = document.documentElement;
   let done = false;
   const align = () => {
     if (done) return;
@@ -40,12 +43,14 @@ function holdAnchor(id: string) {
   const ro = new ResizeObserver(align);
   const quit = () => {
     done = true;
+    page.style.overflowAnchor = "";
     ro.disconnect();
     window.clearTimeout(timer);
     for (const e of LET_GO) window.removeEventListener(e, quit);
   };
   const timer = window.setTimeout(quit, 2500);
   for (const e of LET_GO) window.addEventListener(e, quit, { passive: true });
+  page.style.overflowAnchor = "none";
   ro.observe(document.body);
   requestAnimationFrame(align);
   return quit;
@@ -104,7 +109,14 @@ export function SmoothScroll({ lazy = false }: { lazy?: boolean }) {
           },
         });
         lenis = l;
-        setSmoothEngine({ kind: "lenis", to: (y, now) => l.scrollTo(y, { immediate: !!now, force: true }) });
+        setSmoothEngine({
+          kind: "lenis",
+          to: (y, now) => {
+            // R1637: Lenis learns a new page height 250 ms late and would stop a jump at the old end of the page.
+            if (now && y > l.limit) l.resize();
+            l.scrollTo(y, { immediate: !!now, force: true });
+          },
+        });
         waiting.forEach((cb) => cb(l));
         waiting.clear();
         document.documentElement.classList.add("lenis");

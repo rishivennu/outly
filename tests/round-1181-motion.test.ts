@@ -106,7 +106,9 @@ describe("pinned panels with overscroll (1181)", () => {
     expect(scenes).toContain("holds.set(sheet, { screens: 1.6");
     expect(scenes).toContain("undo.push(stackPanels(panels, holds))");
     // 1183: the hold's room is px of the same innerHeight the pin's end uses (a phone's 100vh is taller than that).
-    expect(panels).toContain("panel.style.marginBottom = `${Math.round(k * innerHeight)}px`");
+    // R1637: read once into vh before any write.
+    expect(panels).toContain("const vh = innerHeight;");
+    expect(panels).toContain("p.style.marginBottom = `${Math.round(k * vh)}px`");
   });
 
   test("1183: the stack runs on phones too, on native scroll, and the address bar never re-measures it", () => {

@@ -50,6 +50,8 @@ gsap.registerPlugin(ScrollTrigger);
  * runs (gsap.matchMedia on MOTION_OK); every section is then just its plain, readable layout.
  * Transforms and opacity only; no layout properties are animated.
  */
+const MOVES = ["scroll", "wheel", "touchstart", "pointerdown", "keydown"] as const; // the visitor moved: build now
+const FONT_WAIT = 3000; // ms; a font slower than this no longer holds the scroll scenes back
 const EASE = GSAP_EASE.out; // 1119: the token ease-out (lib/motion/tokens.ts)
 
 // Elements another engine already moves: the reveal engine (wrappers other than section heads, which it never
@@ -65,7 +67,7 @@ export function ScrollScenes() {
     const mm = gsap.matchMedia();
 
     // Built when the main thread is free (or within 700ms), so it does not lengthen the hydration task. The pins run
-    // on the window's own scroll, which Lenis drives (R1262), so they need not wait for it.
+    // on the window's own scroll, which Lenis drives (R1262), so they need not wait for it. When it may start: below.
     const build = () => mm.add({ motion: MOTION_OK, wide: "(min-width: 768px)", lg: "(min-width: 1024px)" }, (ctx) => {
       const { motion, wide, lg } = ctx.conditions as { motion: boolean; wide: boolean; lg: boolean };
       if (!motion) return;
@@ -406,20 +408,6 @@ export function ScrollScenes() {
         undo.push(() => cmp.removeEventListener("toggle", onToggle, true));
       }
 
-      // 6. Final call to action.
-      const fc = main.querySelector<HTMLElement>("section[aria-labelledby=cta-title] .fc-stage");
-      if (fc) {
-        const [l, phone, r] = Array.from(fc.children) as HTMLElement[];
-        const tiles = Array.from(fc.querySelectorAll<HTMLElement>(".fc-tile"));
-        const tl = gsap.timeline({ paused: true, defaults: { ease: EASE, duration: secs("section") + 0.1, clearProps: "opacity,transform" } });
-        if (wide && l && r) {
-          tl.fromTo(l, { x: -90 }, { x: 0 }, 0).fromTo(r, { x: 90 }, { x: 0 }, 0);
-        }
-        if (phone) tl.fromTo(phone, { y: 110 * k }, { y: 0 }, 0.1);
-        if (tiles.length) tl.fromTo(tiles, { opacity: 0, y: 44 }, { opacity: 1, y: 0, duration: secs("section"), stagger: { each: 0.06, from: "edges" } }, 0.2);
-        ScrollTrigger.create({ trigger: fc, start: "top 88%", once: true, onEnter: () => tl.play() });
-      }
-
       // R1576: one full re-measure now that every trigger exists, before the browser paints the build. Triggers made
       // after load each measure the page as it is when they are made (the hold room, later pins and the sheets below
       // not settled yet), so the first frame after the build showed two sheets pinned over the hero until the next
@@ -427,6 +415,25 @@ export function ScrollScenes() {
       // so pins refresh in page order.
       ScrollTrigger.sort();
       ScrollTrigger.refresh();
+
+      // 6. Final call to action. R1637: in a turn of its own. It is the last thing on the page and the phone in it is
+      //    costly to measure, so it no longer adds to the one long task above. ctx.add runs it inside this media set,
+      //    so it is undone with the rest. Every pin above is settled by then, so its start needs no second re-measure.
+      const finale = window.setTimeout(() => ctx.add(() => {
+        const fc = main.querySelector<HTMLElement>("section[aria-labelledby=cta-title] .fc-stage");
+        if (fc) {
+          const [l, phone, r] = Array.from(fc.children) as HTMLElement[];
+          const tiles = Array.from(fc.querySelectorAll<HTMLElement>(".fc-tile"));
+          const tl = gsap.timeline({ paused: true, defaults: { ease: EASE, duration: secs("section") + 0.1, clearProps: "opacity,transform" } });
+          if (wide && l && r) {
+            tl.fromTo(l, { x: -90 }, { x: 0 }, 0).fromTo(r, { x: 90 }, { x: 0 }, 0);
+          }
+          if (phone) tl.fromTo(phone, { y: 110 * k }, { y: 0 }, 0.1);
+          if (tiles.length) tl.fromTo(tiles, { opacity: 0, y: 44 }, { opacity: 1, y: 0, duration: secs("section"), stagger: { each: 0.06, from: "edges" } }, 0.2);
+          ScrollTrigger.create({ trigger: fc, start: "top 88%", once: true, onEnter: () => tl.play() });
+        }
+      }), 60);
+      undo.push(() => clearTimeout(finale));
 
       // Accordions, images and fonts change the page height after load: re-measure, at most once a frame. A height change
       // of 2px or less is skipped (R1466): a refresh can move the page by a pixel itself (rounded pins and room), and
@@ -465,10 +472,29 @@ export function ScrollScenes() {
       };
     });
 
+    // R1637: not before the text has its final font and is on screen. The build is one long task; run sooner, the headline
+    // repaint the font asks for had to wait behind it, and a phone showed the finished hero seconds late (LCP 4 to 7 s
+    // where the text was ready at 2). A visitor who moves first (or arrives at an anchor, or further down) gets it at once.
     const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
     const queue = () => void build();
-    const id = w.requestIdleCallback ? w.requestIdleCallback(queue, { timeout: 700 }) : window.setTimeout(queue, 1);
+    let id = 0;
+    let open = true;
+    const shut = () => {
+      open = false;
+      MOVES.forEach((t) => window.removeEventListener(t, go));
+    };
+    function go() {
+      if (!open) return;
+      shut();
+      id = w.requestIdleCallback ? w.requestIdleCallback(queue, { timeout: 700 }) : window.setTimeout(queue, 1);
+    }
+    MOVES.forEach((t) => window.addEventListener(t, go, { passive: true }));
+    const wait = window.setTimeout(go, FONT_WAIT);
+    if (window.scrollY > 0 || window.location.hash) go();
+    else void document.fonts?.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(go)));
     return () => {
+      shut();
+      window.clearTimeout(wait);
       if (w.cancelIdleCallback) w.cancelIdleCallback(id);
       else window.clearTimeout(id);
       mm.revert();
