@@ -71,7 +71,7 @@ describe("R1521 origin lock rules", () => {
   });
   test("it runs in front of next start, does nothing unless ORIGIN_LOCK says so, and names no host", () => {
     const start = src("scripts/render-start.sh");
-    expect(start).toContain('exec node --import ./scripts/origin-lock.mjs node_modules/next/dist/bin/next start -p "${PORT:-10000}" -H 0.0.0.0');
+    expect(start).toContain('exec node --import ./scripts/origin-lock.mjs --import ./scripts/slim-manifests.mjs node_modules/next/dist/bin/next start -p "${PORT:-10000}" -H 0.0.0.0');
     const lock = src("scripts/origin-lock.mjs");
     expect(lock).toContain('if (mode !== "off") {');
     expect(lock).toContain("http.Server.prototype.emit = function");
