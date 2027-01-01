@@ -16,6 +16,7 @@ export const revalidate = 300;
 
 type Props = { params: Promise<{ category: string }>; searchParams: Promise<{ page?: string | string[] }> };
 const cats = cache(() => categoriesWithCounts());
+const postsOf = cache((category: string, page: number) => publishedPosts({ category, page }));
 const resolve = async (raw: string) => {
   const slug = decodeURIComponent(raw).toLowerCase();
   const all = await cats();
@@ -29,6 +30,8 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
   const { cat } = await resolve(category);
   if (!cat) return { title: "Topic not found", robots: { index: false } };
   const page = pageOf(sp);
+  // R1636: past the last page is a wrong address, as on /blog.
+  if (page > 1 && page > (await postsOf(cat.slug, page)).pages) return { title: "Page not found", robots: { index: false } };
   const path = `/blog/category/${cat.slug}`;
   return {
     title: page > 1 ? `${cat.name} articles, page ${page}` : `${cat.name} articles`,
@@ -45,7 +48,8 @@ export default async function CategoryPage(props: Props) {
   const { all, cat } = await resolve(category);
   if (!cat) notFound();
   const page = pageOf(sp);
-  const list = await publishedPosts({ category: cat.slug, page });
+  const list = await postsOf(cat.slug, page);
+  if (page > 1 && page > list.pages) notFound();
   const path = `/blog/category/${cat.slug}`;
   const base = env.APP_URL.replace(/\/+$/, "");
 
@@ -69,11 +73,7 @@ export default async function CategoryPage(props: Props) {
           <CategoryNav categories={all} current={cat.slug} />
         </div>
         <div className="mt-12">
-          {list.items.length ? (
-            <PostGrid posts={list.items} headingLevel={2} />
-          ) : (
-            <p className="text-base text-muted-foreground">There is no page {page} in this topic.</p>
-          )}
+          <PostGrid posts={list.items} headingLevel={2} />
         </div>
         <Pagination path={path} page={page} pages={list.pages} />
       </Shell>

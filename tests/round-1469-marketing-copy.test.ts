@@ -59,7 +59,7 @@ describe("R1469 marketing copy", () => {
     expect(a.startsWith(`${product.CORE_DESTINATIONS} today. ${LINKEDIN_PAGES_NOTE}`)).toBe(true);
     expect(a).toMatch(/TikTok is built and switches on once TikTok approves/);
     expect(live.title).toBe("How to post one video to several platforms at once");
-    expect(live.updated).toBe("2026-12-28");
+    expect(live.updated).toBe("2027-01-01"); // R1636: links to the X guide
 
     const pub = productPageByPath("/features/multi-platform-publishing")!;
     expect(pub.title).toBe("Post one video to several social platforms at once");

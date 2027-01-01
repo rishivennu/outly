@@ -271,9 +271,9 @@ const PUBLISHING: ProductPage[] = [
       { q: "How does Outlly suggest a time to post?", a: "From your own published posts. Once you have at least six, Outlly suggests a time based on how they performed. Below that it suggests nothing rather than guessing with generic hours." },
       { q: "Can I schedule several videos at once?", a: "Yes. The bulk planner takes up to ten videos and up to ten accounts and spreads the posts over the coming days. You can change each time before saving." },
     ],
-    related: ["/guides/schedule-instagram-reels", "/guides/schedule-youtube-shorts", "/guides/plan-a-week-of-content", "/features/multi-platform-publishing"],
+    related: ["/guides/schedule-instagram-reels", "/guides/schedule-youtube-shorts", "/guides/schedule-x-posts", "/features/multi-platform-publishing"],
     features: ["scheduling", "best-time", "bulk-planner"],
-    updated: UPDATED,
+    updated: "2027-01-01", // R1636: links to the X guide
   },
   {
     kind: "feature",

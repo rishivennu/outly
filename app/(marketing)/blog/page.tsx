@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { ogImage, ogImagePath } from "@/lib/marketing/meta";
 import Link from "next/link";
+import { notFound } from "next/navigation";
+import { cache } from "react";
 import { ArrowUpRight, Rss } from "lucide-react";
 import { Shell } from "@/components/marketing/bits";
 import { SplitLines } from "@/components/shared/SplitLines";
@@ -19,12 +21,16 @@ const LEAD = "Practical guides for creators: growing an audience, planning conte
 
 type Props = { searchParams: Promise<{ q?: string | string[]; page?: string | string[] }> };
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
+/** One read for the head and the page. */
+const postsOf = cache((q: string, page: number) => publishedPosts({ q, page }));
 const shortDate = (d: Date) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(d);
 
 export async function generateMetadata(props: Props): Promise<Metadata> {
   const sp = await props.searchParams;
   const q = one(sp.q).trim();
   const page = clampPage(one(sp.page));
+  // R1636: a page number past the last one is a wrong address (404), not an empty page that names itself as the main one. Searches are out of the index and keep their own line.
+  if (!q && page > 1 && page > (await postsOf(q, page)).pages) return { title: "Page not found", robots: { index: false } };
   return {
     title: page > 1 ? `${TITLE}, page ${page}` : TITLE,
     description: LEAD,
@@ -54,7 +60,8 @@ export default async function BlogPage(props: Props) {
   const sp = await props.searchParams;
   const q = one(sp.q).trim().slice(0, 100);
   const page = clampPage(one(sp.page));
-  const [list, categories, all] = await Promise.all([publishedPosts({ q, page }), categoriesWithCounts(), q ? publishedPosts({ perPage: 1 }) : undefined]);
+  const [list, categories, all] = await Promise.all([postsOf(q, page), categoriesWithCounts(), q ? publishedPosts({ perPage: 1 }) : undefined]);
+  if (!q && page > 1 && page > list.pages) notFound();
   const total = all ? all.total : list.total;
   const newest = all ? all.items[0] : page === 1 ? list.items[0] : undefined;
   const base = env.APP_URL.replace(/\/+$/, "");

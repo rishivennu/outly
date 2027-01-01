@@ -53,6 +53,8 @@ const REVISED_1469 = "2026-12-12";
 const REVISED_1599 = "2026-12-28";
 /** R1635: the three scheduling guides answer the questions people typed into Google to reach them. */
 const REVISED_1635 = "2027-01-01";
+/** R1636: the week plan and the several-platforms guide link to the X guide; it is searched as often as the Reels one and had half its links. */
+const LINKED_1636 = "2027-01-01";
 
 export const GUIDES: Guide[] = [
   {
@@ -110,9 +112,9 @@ export const GUIDES: Guide[] = [
       { q: "What if one platform fails?", a: "Only that destination shows an error and is retried. The others are not touched, and nothing is posted twice." },
       { q: "Which platforms are live?", a: `${CORE_DESTINATIONS} today. ${LINKEDIN_PAGES_NOTE} TikTok is built and switches on once TikTok approves the Outlly app; the integrations page shows what is open.` },
     ],
-    related: ["repurpose-one-video-for-every-platform", "schedule-instagram-reels", "schedule-youtube-shorts"],
+    related: ["schedule-instagram-reels", "schedule-youtube-shorts", "schedule-x-posts"],
     needsX: true,
-    updated: REVISED_1599,
+    updated: LINKED_1636,
   },
   {
     slug: "ai-captions-hooks-hashtags",
@@ -278,8 +280,8 @@ export const GUIDES: Guide[] = [
       { q: "What happens if my laptop is off?", a: "Nothing changes. Outlly publishes from its servers at the scheduled minute." },
       { q: "Is there a limit on scheduled posts?", a: "The free plan limits how many posts go out a week and how much storage you use; the pricing section on the home page shows the current numbers, and paid plans lift them." },
     ],
-    related: ["schedule-instagram-reels", "schedule-youtube-shorts", "track-reels-shorts-analytics"],
-    updated: REVISED,
+    related: ["schedule-instagram-reels", "schedule-youtube-shorts", "schedule-x-posts"],
+    updated: LINKED_1636,
   },
   {
     slug: "repurpose-one-video-for-every-platform",
