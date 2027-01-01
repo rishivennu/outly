@@ -11,7 +11,12 @@ import { CORE_DESTINATIONS, LINKEDIN_PAGES_NOTE } from "./product";
  *
  * Writing rules (tests/round-1355-guides-indexing.test.ts pins them): slug a-z and dashes; title 56 characters or
  * fewer (the layout appends " · Outlly", Google shows about 65); description 50-160; at least 150 words of body
- * text; 4 to 8 steps; 2 to 4 questions; related slugs must exist.
+ * text; 4 to 8 steps; 2 to 8 questions; related slugs must exist.
+ *
+ * R1635: `answer` is the question most people typed to reach the guide (Search Console, 16 months), in their words, as
+ * the first heading, answered in its first two sentences: the platform's own way first, then Outlly's. Read from Instagram
+ * Help ("How to create and manage scheduled posts and Reels"), Meta Business Help, YouTube Help (1270709, 10383400) and, for
+ * X's phone app, Digital Trends and Gadgets 360 (26 and 27 November 2026). Check those pages again before changing a number.
  */
 
 export type GuideStep = { name: string; text: string };
@@ -23,6 +28,8 @@ export type Guide = {
   description: string;
   /** Other ways people phrase the same search. Shown under the heading and sent as metadata keywords. */
   searches: string[];
+  /** R1635: the most searched question, shown first. */
+  answer?: GuideFaq;
   intro: string[];
   needs: string[];
   steps: GuideStep[];
@@ -44,6 +51,8 @@ const REVISED = "2026-12-04";
 const REVISED_1469 = "2026-12-12";
 /** R1599: Meta approved the Page permissions and the Threads app is published, so that answer names both as live. */
 const REVISED_1599 = "2026-12-28";
+/** R1635: the three scheduling guides answer the questions people typed into Google to reach them. */
+const REVISED_1635 = "2027-01-01";
 
 export const GUIDES: Guide[] = [
   {
@@ -51,9 +60,13 @@ export const GUIDES: Guide[] = [
     title: "How to schedule Instagram Reels",
     description: "Schedule Instagram Reels from your laptop: connect a Business or Creator account, upload the video, let AI draft the caption and pick a time.",
     searches: ["how to schedule reels on instagram", "schedule instagram reels from desktop", "post reels automatically", "instagram reel scheduler free"],
+    answer: {
+      q: "Can you schedule Reels on Instagram?",
+      a: "Yes. In the Instagram app, any public account can schedule a Reel up to 30 days ahead: tap More options, turn on Schedule this reel, then pick the date and time. From a computer, use Meta Business Suite or a scheduler such as Outlly, which posts to Business and Creator accounts.",
+    },
     intro: [
       "Instagram's own app only lets you schedule from the phone, one Reel at a time. Outlly schedules Reels from any browser: you upload the video once, the caption and hashtags are drafted for you, and the Reel goes out at the minute you choose, even if your laptop is closed.",
-      "Scheduling works for Instagram Business and Creator accounts, because that is what Meta's publishing API allows. A personal account can be switched to Creator in Instagram's settings in under a minute, for free.",
+      "Scheduling through Outlly works for Instagram Business and Creator accounts, because that is what Meta's publishing API allows. A personal account can be switched to Creator in Instagram's settings in under a minute, for free.",
     ],
     needs: ["An Instagram Business or Creator account (personal accounts cannot be scheduled through Meta's API).", "The video file, vertical 9:16 (Instagram accepts Reels up to 15 minutes).", "A free Outlly account."],
     steps: [
@@ -65,12 +78,14 @@ export const GUIDES: Guide[] = [
       { name: "Check it went out", text: "At the scheduled minute Outlly publishes the Reel and shows the result next to the post. If Instagram refuses it, the error is shown in plain words and only that destination is retried." },
     ],
     faq: [
-      { q: "Can I schedule Reels on a personal Instagram account?", a: "No. Meta's publishing API only accepts Business and Creator accounts. Switching a personal account to Creator is free and takes a minute in Instagram's settings." },
+      { q: "How do I schedule a Reel on Instagram?", a: "In the Instagram app, tap Create, choose Reel, add your video, then tap More options and turn on Schedule this reel. Pick a date and time, tap Done, go back and tap Schedule. Instagram allows up to 25 scheduled posts a day." },
+      { q: "How to schedule Reels on Instagram from PC", a: "Use a website made for it, because the Schedule this reel switch is in the phone app. Open Meta Business Suite or Outlly in your browser, upload the video, choose Instagram and set the time. In Outlly the same upload can also go to YouTube Shorts, Threads and Facebook." },
+      { q: "Can I schedule Reels on a personal Instagram account?", a: "In the Instagram app, yes, if the account is public. Through Outlly or any other tool that uses Meta's publishing API, no: that API only accepts Business and Creator accounts. Switching a personal account to Creator is free and takes a minute in Instagram's settings." },
       { q: "Does Outlly post the Reel for me, or send a reminder?", a: "It posts it. There is no reminder to tap on the phone; the Reel is published at the time you set." },
       { q: "Is there a free plan?", a: "Yes. The free plan limits how many posts go out a week, how much storage you use and how many AI captions you get; the pricing section on the home page shows the current numbers, and paid plans lift them." },
     ],
     related: ["post-to-instagram-youtube-x-at-once", "ai-captions-hooks-hashtags", "connect-instagram-business-account"],
-    updated: REVISED,
+    updated: REVISED_1635,
   },
   {
     slug: "post-to-instagram-youtube-x-at-once",
@@ -129,6 +144,10 @@ export const GUIDES: Guide[] = [
     title: "How to schedule YouTube Shorts",
     description: "Schedule YouTube Shorts with a title and description written for you, publish at a set time, and see views and engagement next to the post.",
     searches: ["how to schedule youtube shorts", "youtube shorts scheduler", "post shorts automatically", "schedule shorts from desktop"],
+    answer: {
+      q: "Can you schedule YouTube Shorts?",
+      a: "Yes. In YouTube Studio or the YouTube app, upload the Short, choose Schedule instead of publishing it straight away, and set the date, time and time zone. Outlly can schedule it too, along with the same video for Instagram and your other platforms.",
+    },
     intro: [
       "YouTube lets you schedule a Short in Studio, but each one is its own upload with its own title typed from scratch. If the same clip is also going to Instagram and X, Outlly saves the second and third upload and writes the YouTube text for you.",
       "Shorts need a title and a description, not a caption, so Outlly drafts those separately from the Instagram caption rather than pasting the same text with hashtags into YouTube.",
@@ -143,20 +162,25 @@ export const GUIDES: Guide[] = [
       { name: "Follow the numbers", text: "Views and engagement that YouTube's API exposes appear next to the post in Analytics; where the platform shares nothing, the gap is labelled rather than shown as zero." },
     ],
     faq: [
+      { q: "How many Shorts can I schedule on YouTube?", a: "YouTube does not publish a number. It limits how many videos a channel can upload in 24 hours, from the website, the phone app and other tools together, and if you reach that limit you can upload again 24 hours later. In Outlly, your plan also sets how many posts go out." },
       { q: "Will the video be posted as a Short or a normal video?", a: "YouTube decides by the file: vertical and under three minutes becomes a Short. Outlly keeps the title and description Shorts-friendly." },
       { q: "Can I schedule the same clip to Instagram at the same time?", a: "Yes. Tick both destinations; each gets its own text and its own result." },
       { q: "Does scheduling cost extra?", a: "No. Scheduling is part of every plan, including the free one." },
     ],
     related: ["post-to-instagram-youtube-x-at-once", "track-reels-shorts-analytics", "schedule-instagram-reels"],
-    updated: UPDATED,
+    updated: REVISED_1635,
   },
   {
     slug: "schedule-x-posts",
     title: "How to schedule posts on X (Twitter)",
     description: "Schedule posts on X from Outlly: connect X, write a text post or upload a video or photos, let AI help with the words, set a time and see each result.",
     searches: ["how to schedule tweets", "schedule posts on x", "post to x automatically", "x scheduler with video"],
+    answer: {
+      q: "Can you schedule posts on X (Twitter)?",
+      a: "Yes, for free, on x.com and in X's iPhone and Android apps. Write the post, tap the calendar icon, pick a date and time, then tap Schedule. Outlly schedules X posts too, next to your Reels and Shorts, on its paid plans.",
+    },
     intro: [
-      "X's own scheduler works on the web but keeps X separate from everything else you post. Outlly puts the X post beside the Reel, the Short and the other posts made from the same video, so one upload covers them all.",
+      "X's own scheduler keeps X separate from everything else you post. Outlly puts the X post beside the Reel, the Short and the other posts made from the same video, so one upload covers them all.",
       "Posting to X goes through X's official API and Outlly's own X app, so there is nothing to set up beyond signing in on X. X is part of the paid plans, each with a monthly number of X posts, and a post to X from Outlly is text alone, a video of up to 140 seconds or up to 4 photos.",
     ],
     needs: ["An X account.", "Your words, a video of up to 140 seconds, or up to 4 photos. A text post to X is up to 280 characters as X counts them; with a file, the text is drafted from it, or you write your own.", "An Outlly account on a paid plan. Posting to X is not part of the free plan."],
@@ -168,6 +192,9 @@ export const GUIDES: Guide[] = [
       { name: "See the result", text: "At the time you set, Outlly posts to X and shows the outcome. If X refuses the request, the error says why in plain words and the X post can be retried on its own." },
     ],
     faq: [
+      { q: "How do I schedule a post on X?", a: "On x.com, start a post, click the calendar icon under the text, choose the date and time, confirm, then click Schedule. In Outlly, open Create, write the post or upload a video, choose X as the destination and pick the time." },
+      { q: "How do I schedule a post on X on mobile?", a: "Tap the calendar icon when you write a post in the X app. X added it to the iPhone app in September 2026 and to the Android app in November 2026, so update the app if you do not see it. Outlly also works in your phone's browser." },
+      { q: "How to edit scheduled posts on X", a: "On x.com, open the post box, click Drafts, then the Scheduled tab, and choose the post to change its text or time. In the X app, scheduled posts are in Drafts. A post you scheduled in Outlly is changed in Outlly: open it from the Calendar before it goes out." },
       { q: "Why does X sometimes refuse a post?", a: "X applies its own rules to every post sent through its API: the length and format of the video, how often an account posts, and whether the connection is still valid. When X refuses, Outlly shows the reason in plain words, and the Reel and the Short from the same upload are not affected." },
       { q: "Can Outlly read replies on X?", a: "The inbox can show comments on your X posts, but reading them depends on what X's API allows, and X's rate limits apply to Outlly as they do to any other client. X also shares no post numbers with Outlly, so X posts show no analytics." },
       { q: "Can I post the same video to Reels and Shorts too?", a: "Yes, and to Threads, Facebook and LinkedIn as well. One upload makes one post per destination, each with its own text." },
@@ -175,7 +202,7 @@ export const GUIDES: Guide[] = [
     ],
     related: ["post-to-instagram-youtube-x-at-once", "reply-to-comments-one-inbox", "plan-a-week-of-content"],
     needsX: true,
-    updated: REVISED,
+    updated: REVISED_1635,
   },
   {
     slug: "reply-to-comments-one-inbox",
@@ -313,6 +340,9 @@ export const GUIDE_SLUGS = GUIDES.map((g) => g.slug);
 export const guideUpdated = (g: Guide) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(g.updated));
 export const guideBySlug = (slug: string) => GUIDES.find((g) => g.slug === slug);
 
+/** Every question on the page, the first heading included: the page's FAQPage data. */
+export const guideQuestions = (g: Guide): GuideFaq[] => [...(g.answer ? [g.answer] : []), ...g.faq];
+
 /** Words a visitor reads on the page (title and lists included): the indexing test wants at least 150. */
 export const guideWordCount = (g: Guide) =>
-  [g.title, ...g.intro, ...g.needs, ...g.steps.flatMap((s) => [s.name, s.text]), ...g.faq.flatMap((f) => [f.q, f.a])].join(" ").split(/\s+/).filter(Boolean).length;
+  [g.title, ...g.intro, ...g.needs, ...g.steps.flatMap((s) => [s.name, s.text]), ...guideQuestions(g).flatMap((f) => [f.q, f.a])].join(" ").split(/\s+/).filter(Boolean).length;

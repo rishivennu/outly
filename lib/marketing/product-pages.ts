@@ -339,13 +339,14 @@ const PUBLISHING: ProductPage[] = [
     ],
     faq: [
       { q: "Can I post the same video to Reels, Shorts, X, Threads, Facebook and LinkedIn in one go?", a: "Yes. Upload it once in Create, tick the destinations you want and publish or schedule. Each destination gets its own copy and reports its own result." },
+      { q: "How do I submit my video to multiple sites?", a: "Upload it once in Outlly, tick the sites you want and press publish, or pick a time. Outlly sends the same file to Instagram, YouTube, X, Threads, Facebook and LinkedIn, so you do not upload it again on each site. X needs a paid plan." },
       { q: "What happens if one platform rejects my post?", a: "The others stay published. The destination that failed shows the platform's own error in plain words, and you retry just that one once the problem is fixed." },
       { q: "Can I publish photos and carousels with Outlly?", a: "Yes. A single photo or a carousel of 2 to 20 slides goes to Instagram, Threads, Facebook, LinkedIn and X, all from one post. Outlly sends up to 4 photos in one X post, and Facebook, LinkedIn and X can't mix a video into a post with several photos. Stories are for Instagram only, and YouTube takes video." },
       { q: "Do I need an X developer account to post to X?", a: "No. X connects through Outlly's own app when you sign in with X. Posting to X is on paid plans, with a monthly number of X posts." },
     ],
     related: ["/integrations", "/guides/post-to-instagram-youtube-x-at-once", "/guides/schedule-x-posts", "/features/social-media-scheduler"],
     features: ["publishing", "platform-versions", "formats", "text-posts", "status-retry"],
-    updated: UPDATED,
+    updated: "2027-01-01", // R1635: one more question
   },
   {
     kind: "feature",

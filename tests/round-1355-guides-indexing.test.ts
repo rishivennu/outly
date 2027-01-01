@@ -135,7 +135,7 @@ describe("R1355 guides: the writing rules", () => {
     expect(guideBySlug("nope")).toBeUndefined();
   });
 
-  test("every title is a 'How to' search of 56 characters or fewer; descriptions 50-160; 150+ words; 4-8 steps; 2-4 questions", () => {
+  test("every title is a 'How to' search of 56 characters or fewer; descriptions 50-160; 150+ words; 4-8 steps; 2-8 questions", () => {
     for (const g of GUIDES) {
       expect(g.title).toMatch(/^How to /);
       expect(g.title.length).toBeLessThanOrEqual(56);
@@ -146,12 +146,12 @@ describe("R1355 guides: the writing rules", () => {
       expect(g.steps.length).toBeGreaterThanOrEqual(4);
       expect(g.steps.length).toBeLessThanOrEqual(8);
       expect(g.faq.length).toBeGreaterThanOrEqual(2);
-      expect(g.faq.length).toBeLessThanOrEqual(4);
+      expect(g.faq.length).toBeLessThanOrEqual(8); // R1635: the questions people typed
       expect(g.intro.length).toBeGreaterThanOrEqual(1);
       expect(g.needs.length).toBeGreaterThanOrEqual(2);
       expect(g.updated).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     }
-    expect(guideUpdated(GUIDES[0])).toBe("4 December 2026");
+    expect(guideUpdated(GUIDES[0])).toBe("1 January 2027");
   });
 
   test("claims match the product: Business or Creator for Instagram, comments in the inbox, direct messages promised for Instagram only", () => {

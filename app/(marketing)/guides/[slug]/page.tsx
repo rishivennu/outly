@@ -7,7 +7,7 @@ import { Breadcrumbs } from "@/components/blog/Breadcrumbs";
 import { JsonLd } from "@/components/blog/JsonLd";
 import { PageHead, Prose, Shell } from "@/components/marketing/bits";
 import { SignupCta } from "@/components/marketing/SignupCta";
-import { GUIDE_SLUGS, guideBySlug, guideUpdated } from "@/lib/marketing/guides";
+import { GUIDE_SLUGS, guideBySlug, guideQuestions, guideUpdated } from "@/lib/marketing/guides";
 import { siteUrl } from "@/lib/site-url";
 
 /*
@@ -56,7 +56,7 @@ export default async function GuidePage(props: Props) {
     supply: g.needs.map((n) => ({ "@type": "HowToSupply", name: n })),
     step: g.steps.map((s, i) => ({ "@type": "HowToStep", position: i + 1, name: s.name, text: s.text, url: `${url}#step-${i + 1}` })),
   };
-  const faq = { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: g.faq.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) };
+  const faq = { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: guideQuestions(g).map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) };
   const crumbs = {
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
@@ -79,6 +79,12 @@ export default async function GuidePage(props: Props) {
         <p className="mt-4 max-w-2xl text-[14px] text-muted-foreground">Also searched as: {g.searches.join(", ")}.</p>
 
         <Prose>
+          {g.answer && (
+            <>
+              <h2>{g.answer.q}</h2>
+              <p>{g.answer.a}</p>
+            </>
+          )}
           {g.intro.map((p) => (
             <p key={p.slice(0, 40)} className="first:mt-10">
               {p}
